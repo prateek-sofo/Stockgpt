@@ -1,0 +1,2 @@
+# Who may open https://stocks.thesofo.ai (one email per line). Each must have an account in the console Cognito pool.
+prateek@thesofo.ai

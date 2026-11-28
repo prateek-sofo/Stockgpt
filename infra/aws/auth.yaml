@@ -1,0 +1,33 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: StockGPT web, part 1 (us-east-1) - sign-in client in the console Cognito pool and the stocks.thesofo.ai certificate.
+Parameters:
+  Host: {Type: String, Default: stocks.thesofo.ai}
+  ZoneId: {Type: String, Default: Z066916429V66QAQ3U85M}
+  PoolId: {Type: String}
+Resources:
+  Client:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      UserPoolId: !Ref PoolId
+      ClientName: stockgpt-web
+      GenerateSecret: false
+      AllowedOAuthFlowsUserPoolClient: true
+      AllowedOAuthFlows: [code]
+      AllowedOAuthScopes: [openid, email]
+      SupportedIdentityProviders: [COGNITO]
+      CallbackURLs: [!Sub "https://${Host}/auth/callback"]
+      LogoutURLs: [!Sub "https://${Host}/"]
+      ExplicitAuthFlows: [ALLOW_USER_SRP_AUTH, ALLOW_REFRESH_TOKEN_AUTH]
+      PreventUserExistenceErrors: ENABLED
+      IdTokenValidity: 12
+      AccessTokenValidity: 1
+      TokenValidityUnits: {IdToken: hours, AccessToken: hours}
+  Certificate:
+    Type: AWS::CertificateManager::Certificate
+    Properties:
+      DomainName: !Ref Host
+      ValidationMethod: DNS
+      DomainValidationOptions: [{DomainName: !Ref Host, HostedZoneId: !Ref ZoneId}]
+Outputs:
+  ClientId: {Value: !Ref Client}
+  CertificateArn: {Value: !Ref Certificate}

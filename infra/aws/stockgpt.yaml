@@ -10,13 +10,18 @@ Parameters:
   ImageId: {Type: "AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>", Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64}
   InstanceType: {Type: String, Default: r7g.large, Description: "16 GB: the feature panel for ~3k tickers x 8y needs ~8 GB"}
   DiskGb: {Type: Number, Default: 120}
+  OriginHost: {Type: String, Default: stocks-origin.thesofo.ai}
+  ZoneId: {Type: String, Default: Z066916429V66QAQ3U85M}
+  CloudFrontPrefixList: {Type: String, Default: pl-b6a144df, Description: "CloudFront origin-facing (us-east-2)"}
 
 Resources:
   Group:
     Type: AWS::EC2::SecurityGroup
     Properties:
-      GroupDescription: StockGPT - no inbound (SSM only); outbound for SEC, Yahoo Finance, packages and db-1
+      GroupDescription: StockGPT - HTTPS from CloudFront only (stocks.thesofo.ai); no SSH (SSM)
       VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - {IpProtocol: tcp, FromPort: 443, ToPort: 443, SourcePrefixListId: !Ref CloudFrontPrefixList, Description: "CloudFront origin-facing"}
       Tags: [{Key: Name, Value: stockgpt}]
 
   Bucket:
@@ -46,6 +51,9 @@ Resources:
               - {Effect: Allow, Action: ssm:GetParameter, Resource: !Sub "arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/stockgpt/*"}
               - {Effect: Allow, Action: [s3:GetObject, s3:PutObject], Resource: !Sub "${Bucket.Arn}/*"}
               - {Effect: Allow, Action: s3:ListBucket, Resource: !GetAtt Bucket.Arn}
+              # certbot DNS-01 for the origin certificate
+              - {Effect: Allow, Action: [route53:ListHostedZones, route53:GetChange], Resource: "*"}
+              - {Effect: Allow, Action: route53:ChangeResourceRecordSets, Resource: !Sub "arn:aws:route53:::hostedzone/${ZoneId}"}
 
   Profile:
     Type: AWS::IAM::InstanceProfile
@@ -65,13 +73,52 @@ Resources:
         Fn::Base64: !Sub |
           #!/bin/bash
           set -euxo pipefail
-          dnf install -y python3.12 python3.12-pip git tar nodejs20 npm cronie
+          dnf install -y python3.12 python3.12-pip python3-pip git tar nodejs20 npm cronie nginx
           useradd -r -m -d /srv/stockgpt -s /sbin/nologin stockgpt || true
           install -d -o stockgpt -g stockgpt /srv/stockgpt/releases /srv/stockgpt/data/raw /srv/stockgpt/artifacts /etc/stockgpt
           echo "STOCKGPT_BUCKET=${Bucket}" > /etc/stockgpt/bucket.env
           echo "AWS_REGION=${AWS::Region}" >> /etc/stockgpt/bucket.env
+          # stocks.thesofo.ai: CloudFront (sign-in at the edge) -> nginx here (TLS, origin secret) -> 127.0.0.1:8000
+          pip3 install -q certbot certbot-dns-route53
+          certbot certonly --dns-route53 -d ${OriginHost} --non-interactive --agree-tos --register-unsafely-without-email
+          SECRET=$(aws ssm get-parameter --region ${AWS::Region} --with-decryption --name /stockgpt/origin-secret --query Parameter.Value --output text)
+          cat > /etc/nginx/conf.d/stockgpt.conf <<EOF
+          server {
+            listen 443 ssl;
+            http2 on;
+            server_name ${OriginHost};
+            ssl_certificate /etc/letsencrypt/live/${OriginHost}/fullchain.pem;
+            ssl_certificate_key /etc/letsencrypt/live/${OriginHost}/privkey.pem;
+            ssl_protocols TLSv1.2 TLSv1.3;
+            if (\$http_x_origin_verify != "$SECRET") { return 403; }
+            if (\$http_x_sofo_email = "") { return 401; }
+            location / {
+              proxy_pass http://127.0.0.1:8000;
+              proxy_http_version 1.1;
+              proxy_set_header Host \$host;
+              proxy_set_header X-Forwarded-Email \$http_x_sofo_email;
+              proxy_set_header X-Origin-Verify "";
+              proxy_buffering off;
+              proxy_read_timeout 120s;
+            }
+          }
+          EOF
+          sed -i 's/^\(\s*\)listen\(.*\)80;/\1# listen\2 80;/' /etc/nginx/nginx.conf || true
+          systemctl enable --now nginx
+          echo '17 3,15 * * * root certbot renew -q --deploy-hook "systemctl reload nginx"' > /etc/cron.d/certbot
+          systemctl enable --now crond
+
+  OriginDns:
+    Type: AWS::Route53::RecordSet
+    Properties:
+      HostedZoneId: !Ref ZoneId
+      Name: !Ref OriginHost
+      Type: A
+      TTL: "300"
+      ResourceRecords: [!GetAtt Box.PublicIp]
 
 Outputs:
   BoxId: {Value: !Ref Box}
   GroupId: {Value: !GetAtt Group.GroupId}
   BucketName: {Value: !Ref Bucket}
+  PublicIp: {Value: !GetAtt Box.PublicIp}
