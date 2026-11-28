@@ -167,7 +167,8 @@ def export(dsn: str, since: str = "2018-01-01", sec_tickers: pd.DataFrame | None
         events = pd.read_sql(EVENTS_SQL, conn, params=dict(since=since))
     df = pd.concat([news.assign(kind="article"), events.assign(kind="event")], ignore_index=True)
     if sec_tickers is not None:      # fill missing tickers through CIK
-        m = sec_tickers.drop_duplicates("cik").set_index(sec_tickers["cik"].astype(str))["ticker"]
+        u = sec_tickers.drop_duplicates("cik")
+        m = pd.Series(u["ticker"].values, index=u["cik"].astype(str))
         df["ticker"] = df["ticker"].fillna(df["cik"].astype(str).map(m))
     df = df.dropna(subset=["ticker", "published_at", "headline"])
     return _dedupe(df)
