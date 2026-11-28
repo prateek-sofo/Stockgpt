@@ -83,6 +83,10 @@ class LexiconScorer:
         return pd.DataFrame(out, columns=["sentiment", "magnitude", "event"])
 
 
+# $ per million tokens (input, output). Unknown models are priced as Opus so the cap errs safe.
+PRICE = {"claude-haiku-5-5": (0.10, 0.50), "claude-sonnet-5-5": (2.0, 10.0), "claude-opus-5-5": (4.0, 20.0)}
+
+
 class ClaudeScorer:
     """Batch-score headlines with Claude using structured outputs.
 
@@ -122,6 +126,8 @@ class ClaudeScorer:
         self.client = anthropic.Anthropic(max_retries=4)
         self.model = model or SETTINGS.llm.model
         self.per_request = per_request
+        self.budget_usd = float("inf")   # set by CachedScorer from the monthly cap
+        self.spent_usd = 0.0
 
     def _score_chunk(self, chunk: list[str]) -> dict[int, tuple[float, float, str]]:
         body = "\n".join(f"{i}\t{h}" for i, h in enumerate(chunk))
@@ -134,6 +140,9 @@ class ClaudeScorer:
             messages=[{"role": "user", "content": f"Headlines (id<TAB>text):\n{body}"}],
             output_format=self._Result,
         )
+        u = resp.usage
+        self.spent_usd += (u.input_tokens + (u.cache_creation_input_tokens or 0)) * PRICE[self.model][0] / 1e6 \
+            + (u.cache_read_input_tokens or 0) * PRICE[self.model][0] * 0.1 / 1e6 + u.output_tokens * PRICE[self.model][1] / 1e6
         if resp.stop_reason == "refusal" or resp.parsed_output is None:
             return {}
         return {it.id: (float(np.clip(it.sentiment, -1, 1)), float(np.clip(it.magnitude, 0, 1)),
@@ -145,6 +154,9 @@ class ClaudeScorer:
         out: list[tuple[float, float, str]] = []
         for start in range(0, len(hs), self.per_request):
             chunk = hs[start:start + self.per_request]
+            if self.spent_usd >= self.budget_usd:   # monthly cap reached: lexicon for the rest
+                out.extend((*fallback.score_one(h)[:2], "_fallback") for h in chunk)
+                continue
             try:
                 got = self._score_chunk(chunk)
             except Exception:  # network/rate-limit: degrade to lexicon for this chunk
@@ -161,8 +173,19 @@ class CachedScorer:
     """
     name = "claude-cached"
 
-    def __init__(self, inner: "ClaudeScorer", path, max_new: int):
-        self.inner, self.path, self.max_new = inner, path, max_new
+    def __init__(self, inner: "ClaudeScorer", path, max_new: int, monthly_usd: float = 100.0):
+        self.inner, self.path, self.max_new, self.monthly_usd = inner, path, max_new, monthly_usd
+        self.ledger = path.with_name("llm_spend.json")
+
+    def _spent(self) -> tuple[dict, str]:
+        import json
+        from datetime import datetime, timezone
+        month = datetime.now(timezone.utc).strftime("%Y-%m")
+        try:
+            book = json.loads(self.ledger.read_text())
+        except Exception:
+            book = {}
+        return book, month
 
     def _load(self) -> pd.DataFrame:
         try:
@@ -175,16 +198,26 @@ class CachedScorer:
         hs = list(headlines)
         cache = self._load()
         new = [h for h in dict.fromkeys(hs) if h not in cache.index][: self.max_new]
+        book, month = self._spent()
+        left = self.monthly_usd - book.get(month, 0.0)
+        if new and left <= 0:
+            print(f"claude scorer: monthly cap ${self.monthly_usd:.0f} reached; lexicon for new headlines", flush=True)
+            new = []
         if new:
-            got = self.inner.score(new).assign(headline=new, model=self.inner.model)
+            import json
+            self.inner.budget_usd, self.inner.spent_usd = left, 0.0
+            got = self.inner.score(new)
+            book[month] = round(book.get(month, 0.0) + self.inner.spent_usd, 4)
+            self.ledger.write_text(json.dumps(book))
+            got = got.assign(headline=new, model=self.inner.model)
             ok = got[got["event"] != "_fallback"]
             if len(ok):
                 old = cache.reset_index()
                 pd.concat([old, ok], ignore_index=True).drop_duplicates("headline", keep="last") \
                     .to_parquet(self.path, index=False)
                 cache = pd.concat([cache, ok.set_index("headline")])
-            print(f"claude scorer: {len(ok):,} new headlines scored with {self.inner.model}, "
-                  f"{len(cache):,} cached", flush=True)
+            print(f"claude scorer: {len(ok):,} new headlines scored with {self.inner.model}, {len(cache):,} cached, "
+                  f"${self.inner.spent_usd:.2f} this run, ${book[month]:.2f} of ${self.monthly_usd:.0f} this month", flush=True)
         lex = LexiconScorer()
         rows = [tuple(cache.loc[h, ["sentiment", "magnitude", "event"]]) if h in cache.index else lex.score_one(h)
                 for h in hs]
@@ -198,7 +231,8 @@ def get_scorer():
     if SETTINGS.llm.enabled:
         try:
             inner = ClaudeScorer(per_request=SETTINGS.llm.headlines_per_request)
-            return CachedScorer(inner, DATA_DIR / "llm_scores.parquet", int(os.getenv("STOCKGPT_LLM_MAX_NEW", "20000")))
+            return CachedScorer(inner, DATA_DIR / "llm_scores.parquet", int(os.getenv("STOCKGPT_LLM_MAX_NEW", "20000")),
+                                float(os.getenv("STOCKGPT_LLM_MONTHLY_USD", "100")))
         except Exception:
             pass
     return LexiconScorer()
