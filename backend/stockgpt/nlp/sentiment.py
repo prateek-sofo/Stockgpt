@@ -119,7 +119,7 @@ class ClaudeScorer:
             items: list[Item]
 
         self._Result = Result
-        self.client = anthropic.Anthropic()
+        self.client = anthropic.Anthropic(max_retries=4)
         self.model = model or SETTINGS.llm.model
         self.per_request = per_request
 
@@ -129,6 +129,7 @@ class ClaudeScorer:
             model=self.model,
             max_tokens=16000,
             system=[{"type": "text", "text": self.SYSTEM, "cache_control": {"type": "ephemeral"}}],
+            thinking={"type": "disabled"},  # a lookup, not reasoning: no thinking tokens to pay for
             output_config={"effort": "low"},
             messages=[{"role": "user", "content": f"Headlines (id<TAB>text):\n{body}"}],
             output_format=self._Result,
@@ -148,15 +149,56 @@ class ClaudeScorer:
                 got = self._score_chunk(chunk)
             except Exception:  # network/rate-limit: degrade to lexicon for this chunk
                 got = {}
-            out.extend(got.get(i) or fallback.score_one(h) for i, h in enumerate(chunk))
+            out.extend(got.get(i) or (*fallback.score_one(h)[:2], "_fallback") for i, h in enumerate(chunk))
         return pd.DataFrame(out, columns=["sentiment", "magnitude", "event"])
 
 
+class CachedScorer:
+    """Claude scores kept on disk by headline: a headline is sent to Claude once, ever.
+
+    At most `max_new` new headlines go to Claude per run (STOCKGPT_LLM_MAX_NEW); the rest use
+    the lexicon this run and are picked up by later runs. Cost guard and resumable backfill.
+    """
+    name = "claude-cached"
+
+    def __init__(self, inner: "ClaudeScorer", path, max_new: int):
+        self.inner, self.path, self.max_new = inner, path, max_new
+
+    def _load(self) -> pd.DataFrame:
+        try:
+            df = pd.read_parquet(self.path)
+            return df[df["model"] == self.inner.model].set_index("headline")
+        except Exception:
+            return pd.DataFrame(columns=["sentiment", "magnitude", "event", "model"]).rename_axis("headline")
+
+    def score(self, headlines: Iterable[str]) -> pd.DataFrame:
+        hs = list(headlines)
+        cache = self._load()
+        new = [h for h in dict.fromkeys(hs) if h not in cache.index][: self.max_new]
+        if new:
+            got = self.inner.score(new).assign(headline=new, model=self.inner.model)
+            ok = got[got["event"] != "_fallback"]
+            if len(ok):
+                old = cache.reset_index()
+                pd.concat([old, ok], ignore_index=True).drop_duplicates("headline", keep="last") \
+                    .to_parquet(self.path, index=False)
+                cache = pd.concat([cache, ok.set_index("headline")])
+            print(f"claude scorer: {len(ok):,} new headlines scored with {self.inner.model}, "
+                  f"{len(cache):,} cached", flush=True)
+        lex = LexiconScorer()
+        rows = [tuple(cache.loc[h, ["sentiment", "magnitude", "event"]]) if h in cache.index else lex.score_one(h)
+                for h in hs]
+        return pd.DataFrame(rows, columns=["sentiment", "magnitude", "event"])
+
+
 def get_scorer():
-    from ..config import SETTINGS
+    import os
+
+    from ..config import DATA_DIR, SETTINGS
     if SETTINGS.llm.enabled:
         try:
-            return ClaudeScorer(per_request=SETTINGS.llm.headlines_per_request)
+            inner = ClaudeScorer(per_request=SETTINGS.llm.headlines_per_request)
+            return CachedScorer(inner, DATA_DIR / "llm_scores.parquet", int(os.getenv("STOCKGPT_LLM_MAX_NEW", "20000")))
         except Exception:
             pass
     return LexiconScorer()

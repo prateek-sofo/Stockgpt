@@ -80,8 +80,8 @@ class OptionsConfig:
 class LLMConfig:
     """Optional Claude news scoring. Falls back to the lexicon scorer when unset."""
     enabled: bool = os.getenv("STOCKGPT_LLM_SCORING", "0") == "1"
-    model: str = os.getenv("STOCKGPT_LLM_MODEL", "claude-opus-5-5")
-    headlines_per_request: int = 40
+    model: str = os.getenv("STOCKGPT_LLM_MODEL", "claude-haiku-5-5")
+    headlines_per_request: int = 100
 
 
 @dataclass

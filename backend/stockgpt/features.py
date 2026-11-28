@@ -21,7 +21,9 @@ EVENTS = ["earnings", "guidance", "analyst", "m&a", "regulatory", "legal", "prod
 
 def score_news(news: pd.DataFrame, scorer=None) -> pd.DataFrame:
     """Score unique headlines once (scrapes repeat a lot), then join back."""
-    scorer = scorer or LexiconScorer()
+    if scorer is None:
+        from .nlp.sentiment import get_scorer
+        scorer = get_scorer()
     uniq = news["headline"].drop_duplicates()
     scored = scorer.score(uniq.tolist())
     scored.index = uniq.values

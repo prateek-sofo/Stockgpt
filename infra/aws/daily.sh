@@ -10,6 +10,11 @@ source /etc/stockgpt/bucket.env
 export STOCKGPT_DATA_DIR=/srv/stockgpt/data/raw STOCKGPT_ARTIFACT_DIR=/srv/stockgpt/artifacts
 export SOFO_DATABASE_URL=$(aws ssm get-parameter --region "$AWS_REGION" --with-decryption \
   --name /stockgpt/sofo-database-url --query Parameter.Value --output text)
+# News scoring with Claude Haiku 5.5: each headline scored once and cached (data/raw/llm_scores.parquet),
+# at most STOCKGPT_LLM_MAX_NEW new headlines a run; anything over the cap uses the lexicon until a later run.
+export ANTHROPIC_API_KEY=$(aws ssm get-parameter --region "$AWS_REGION" --with-decryption \
+  --name /stockgpt/anthropic-api-key --query Parameter.Value --output text)
+export STOCKGPT_LLM_SCORING=1 STOCKGPT_LLM_MODEL=claude-haiku-5-5 STOCKGPT_LLM_MAX_NEW=${STOCKGPT_LLM_MAX_NEW:-20000}
 PY=/srv/stockgpt/venv/bin/python
 UA="StockGPT research data@sofo.ai"
 SEC=$STOCKGPT_DATA_DIR/sec
