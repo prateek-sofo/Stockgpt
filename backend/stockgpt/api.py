@@ -11,7 +11,7 @@ import sys
 import threading
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -156,20 +156,40 @@ def live_options(symbol: str, expiry: str | None = None):
     return ch
 
 
+REFRESH_CMD = Path("/srv/stockgpt/current/infra/aws/daily.sh")     # on the server: the full data refresh + scan
+
+
 @app.post("/api/run")
-def run(mode: str = "scan"):
-    """Kick off the pipeline. mode=scan (daily, ~30s) or mode=full (retrain + backtest)."""
+def run(request: Request, mode: str = "scan"):
+    """Refresh button: pull the latest prices and Sofo World news, refit the model and rescan.
+    On the server this runs infra/aws/daily.sh scan (the same job as the timers; a lock stops two at once).
+    After the 4 pm close the scan is for the next session. Needs the X-StockGPT header (no cross-site posts)."""
+    if request.headers.get("x-stockgpt") != "refresh":
+        raise HTTPException(403, "missing X-StockGPT header")
     if _job["running"]:
-        return {"started": False, "reason": "already running"}
-    args = [sys.executable, "-m", "stockgpt.pipeline"] + (["--scan"] if mode == "scan" else [])
+        return {"started": False, "reason": "already running", **_job}
+    if REFRESH_CMD.exists():
+        args = [str(REFRESH_CMD), "scan"]
+    else:
+        args = [sys.executable, "-m", "stockgpt.pipeline"] + (["--scan"] if mode == "scan" else [])
 
     def work():
-        _job.update(running=True, log="", mode=mode)
-        proc = subprocess.run(args, cwd=Path(__file__).resolve().parents[1], capture_output=True, text=True)
-        _job.update(running=False, log=(proc.stdout + proc.stderr)[-4000:])
+        _job.update(running=True, log="", mode=mode, started_at=_now(), finished_at=None, ok=None)
+        proc = subprocess.Popen(args, cwd=Path(__file__).resolve().parents[1], stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, text=True)
+        for line in proc.stdout:
+            _job["log"] = (_job["log"] + line)[-4000:]
+        rc = proc.wait()
+        _job.update(running=False, finished_at=_now(), ok=rc == 0,
+                    log=_job["log"] + ("" if rc != 75 else "\nanother refresh was already running"))
 
     threading.Thread(target=work, daemon=True).start()
     return {"started": True, "mode": mode}
+
+
+def _now() -> str:
+    from datetime import datetime, timezone
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
 @app.get("/api/run")

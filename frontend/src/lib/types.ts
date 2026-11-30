@@ -39,6 +39,7 @@ export interface Brief {
   revised_after_open?: { longs: string[]; shorts: string[]; beta_long: number | null; beta_short: number | null; reason: string;
     live_check?: { time: string; on_track: number; scored: number; long_move: number; short_move: number; spy: number | null } };
   data_used?: DataUsed[];
+  week?: WeekAhead | null;
   world?: World; longs?: Idea[]; shorts?: Idea[]; book?: { per_position: number; positions: number; beta_long?: number | null; beta_short?: number | null; beta_neutral?: boolean };
   scan_date: string; generated_for: string; made_at?: string; option_expiry?: string; equity: number; universe_size: number; scanned: number;
   market: { premarket_gap: number; news_items: number; regime_vol: number; cal_slope: number };
@@ -207,3 +208,9 @@ export interface StudyTest { name: string; n: number; mean_bp: number; net_bp: n
 export interface Intraday { generated_at: string; started: string; connected: { sofo: boolean; sec: boolean }; interval_s: number;
   scorecard: { alerts: number; median_lag_s: number | null; rows: { rule: string; horizon: string; n: number; mean_bp: number; net_bp: number; win: number; t: number | null }[] };
   alerts: Alert[]; study: Record<string, { events: number; period: string[]; tests: StudyTest[] }> | null }
+
+export interface WeekIdea { ticker: string; name: string; sector: string; action: "BUY" | "SHORT"; score: number; score_pct: number;
+  exp_rel_move: number; ref_price: number; headlines: { time: string; headline: string; source: string; sentiment: number }[];
+  outcome?: { rel_move: number; correct: boolean } }
+export interface WeekAhead { buy_on: string; sell_on: string; sessions: number; scored: number; longs: WeekIdea[]; shorts: WeekIdea[]; plan: string }
+export interface RunStatus { running: boolean; log: string; mode: string | null; started_at?: string; finished_at?: string | null; ok?: boolean | null }

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # StockGPT data refresh + run, on the AWS box (systemd: stockgpt-daily.timer, stockgpt-weekly.timer).
-#   daily.sh scan     weekdays 08:40 ET: new prices, Sofo World news since yesterday, SEC weekly-ish, morning scan
+#   daily.sh scan     weekdays 08:40 ET and 16:45 ET (after the close: picks for the next session): new prices, Sofo World news since yesterday, SEC weekly-ish, morning scan
 #   daily.sh full     Sundays: refresh SEC bulk files, full retrain and walk-forward backtest
 #   daily.sh close    weekdays 16:30 ET: record option chains and consensus estimates (history we own)
 set -euo pipefail
@@ -28,6 +28,9 @@ fetch_sec() {   # SEC bulk files: one request each (fair-access friendly)
 }
 
 if [[ $MODE == close ]]; then $PY -m stockgpt.sources.snapshots close; exit 0; fi
+# one run at a time (timers and the Refresh button share this); 75 = another run holds the lock
+exec 9>/srv/stockgpt/data/run.lock
+flock -n 9 || { echo "another StockGPT run is in progress"; exit 75; }
 if [[ ! -d $STOCKGPT_DATA_DIR/snapshots/premarket ]]; then $PY -m stockgpt.sources.snapshots backfill || true; fi
 if [[ $MODE == full || ! -f $STOCKGPT_DATA_DIR/sec_tickers.parquet ]]; then fetch_sec; fi
 if [[ -f $STOCKGPT_DATA_DIR/prices.parquet ]]; then
@@ -51,5 +54,5 @@ $PY -m stockgpt.sources.alltickers
 $PY -m stockgpt.tracker
 
 # keep a dated copy of every brief (what the model said before the open, for the track record)
-aws s3 cp --only-show-errors "$STOCKGPT_ARTIFACT_DIR/brief.json" "s3://$STOCKGPT_BUCKET/briefs/$(TZ=America/New_York date +%F).json"
+aws s3 cp --only-show-errors "$STOCKGPT_ARTIFACT_DIR/brief.json" "s3://$STOCKGPT_BUCKET/briefs/$($PY -c "import json;print(json.load(open('$STOCKGPT_ARTIFACT_DIR/brief.json'))['scan_date'])").json"
 curl -fsS -X POST http://127.0.0.1:8000/api/health >/dev/null 2>&1 || true

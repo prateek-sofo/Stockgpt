@@ -118,6 +118,42 @@ def market_betas(prices: pd.DataFrame, scan_date, window: int = 60) -> pd.Series
     return r.apply(lambda c: c.cov(m)) / m.var()
 
 
+def week_ahead(liq: pd.DataFrame, today: pd.DataFrame, preds: pd.DataFrame, meta: pd.DataFrame, scan_date,
+               headlines, n: int = 10) -> dict | None:
+    """The 5-session model: buy at the open of scan_date, sell at the close four sessions later, against the
+    average stock. Same features as the daily model, its own LightGBM head (mu5, trained on z5_x)."""
+    if "mu5" not in preds:
+        return None
+    from .sessions import SESSION
+    x = liq[[c for c in ("open_px", "prev_close", "gap_pre", "sig_d") if c in liq]].join(preds[["mu5"]], how="inner")
+    x = x[x["mu5"].notna() & x["sig_d"].notna()]
+    if x.empty:
+        return None
+    x = x.assign(pct=x["mu5"].rank(pct=True), exp_rel=x["mu5"] * x["sig_d"] * np.sqrt(5))
+    known = "r_fwd5" in today and today["r_fwd5"].notna().any()
+    if known:
+        rel5 = today["r_fwd5"] - today.loc[today.index.isin(x.index), "r_fwd5"].mean()
+
+    def rows(part, action):
+        out = []
+        for (d, tk), r in part.iterrows():
+            S = float(r["open_px"]) if pd.notna(r.get("open_px")) else float(r["prev_close"] * np.exp(r["gap_pre"] if pd.notna(r.get("gap_pre")) else 0.0))
+            item = dict(ticker=tk, name=meta.at[tk, "name"] if tk in meta.index else tk,
+                        sector=meta.at[tk, "sector"] if tk in meta.index else "", action=action,
+                        score=float(r["mu5"]), score_pct=float(r["pct"]), exp_rel_move=float(r["exp_rel"]),
+                        ref_price=S, headlines=headlines(tk, 2))
+            if known and pd.notna(rel5.get((d, tk))):
+                v = float(rel5[(d, tk)])
+                item["outcome"] = dict(rel_move=v, correct=bool(v * (1 if action == "BUY" else -1) > 0))
+            out.append(item)
+        return out
+
+    sell = pd.Timestamp(scan_date) + 4 * SESSION
+    return dict(buy_on=str(pd.Timestamp(scan_date).date()), sell_on=str(pd.Timestamp(sell).date()), sessions=5,
+                scored=int(len(x)), longs=rows(x.nlargest(n, "mu5"), "BUY"), shorts=rows(x.nsmallest(n, "mu5"), "SHORT"),
+                plan="Buy (or short) at the open, hold five sessions, sell at the close of the fifth.")
+
+
 def run_scan(panel: pd.DataFrame, tables: dict, model: HierarchicalModel, scan_date=None,
              equity: float | None = None, top_n: int = 8) -> dict:
     equity = equity or SETTINGS.risk.starting_capital
@@ -240,6 +276,7 @@ def run_scan(panel: pd.DataFrame, tables: dict, model: HierarchicalModel, scan_d
         for tk, item in zip(part.index.get_level_values("ticker"), items):
             item["beta"] = round(float(betas[tk]), 2) if tk in betas.index and pd.notna(betas[tk]) else None
 
+    week = week_ahead(liq, today, preds, meta, scan_date, headlines)
     option_tickets = [dict(ticket(tk, r, "option"), qualifies=(d, tk) in opt_q) for (d, tk), r in opt.iterrows()]
     stock_tickets = [dict(ticket(tk, r, "stock"), qualifies=(d, tk) in stk_q) for (d, tk), r in stk.iterrows()]
 
@@ -293,7 +330,7 @@ def run_scan(panel: pd.DataFrame, tables: dict, model: HierarchicalModel, scan_d
         equity=equity, universe_size=int(liquid.shape[0]), scanned=int(sig.shape[0]),
         market=dict(premarket_gap=float(today["mkt_gap"].iloc[0]), news_items=int(today["news_on_count"].sum()),
                     regime_vol=float(today["rv20"].median()), cal_slope=model.cal_slope),
-        longs=longs, shorts=shorts, book=dict(per_position=round(notional, 2), positions=2 * r_.rank_k,
+        longs=longs, shorts=shorts, week=week, book=dict(per_position=round(notional, 2), positions=2 * r_.rank_k,
                                                beta_long=_beta(top), beta_short=_beta(bottom), beta_neutral=r_.beta_neutral),
         options=option_tickets, stocks=stock_tickets, straddles=straddles[:12],
         thresholds=dict(min_prob=r_.min_edge_prob, min_ev=r_.min_ev),

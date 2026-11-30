@@ -3,6 +3,8 @@ import { ArrowDownRight, ArrowUpRight, CalendarClock, Check, ChevronRight, Spark
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { RefreshButton } from "../components/Refresh";
+import { WeekAheadCard } from "../components/WeekAhead";
 import { chartTooltip, ErrorBox, Loading, Pill, SentDot, Stat } from "../components/ui";
 import { STATIC, useApi, useLive } from "../lib/api";
 import { compact, num, pct, tone, usd } from "../lib/format";
@@ -46,6 +48,7 @@ export default function Today() {
     <div>
       {/* ---- one sentence to read first ---- */}
       <header className="mb-5">
+        <div className="float-right ml-4"><RefreshButton onDone={() => window.location.reload()} /></div>
         <div className="t-small">Recommendations for <b className="font-semibold text-ink-100">{day.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric", year: "numeric" })}</b>
           {" "}· enter at the 9:30 am ET open, exit by the 4:00 pm ET close{data.made_at ? ` · made ${fmtWhen(data.made_at)}` : ""}</div>
         <h1 className="t-display mt-1.5">
@@ -135,6 +138,8 @@ export default function Today() {
         <IdeaList title="Buy" tone="up" ideas={longs} track={track} live={liveRow} onOpen={setOpen} openTicker={open?.ticker} />
         <IdeaList title="Short" tone="down" ideas={shorts} track={track} live={liveRow} onOpen={setOpen} openTicker={open?.ticker} />
       </div>
+
+      {data.week && <WeekAheadCard week={data.week} cagr={bt?.strategies?.swing_5d?.cagr} />}
 
       {/* ---- context ---- */}
       <div className="mt-5 grid grid-cols-1 gap-5 xl:grid-cols-3">
