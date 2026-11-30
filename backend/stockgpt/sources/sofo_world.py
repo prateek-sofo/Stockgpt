@@ -80,6 +80,10 @@ LEFT JOIN tick t ON t.entity_id = e.subject_id
 LEFT JOIN cik  c ON c.entity_id = e.subject_id
 WHERE e.subject_type = 'company' AND e.event_date >= %(since)s
   AND e.article_id IS NULL                      -- article-backed events are already in news
+  -- website-derived changes (tools on the site, page layout, CTAs, job counts) are not market news
+  AND e.event_type NOT IN ('tech_adoption', 'tech_removal', 'website_relaunch', 'packaging_change',
+                           'price_change', 'new_sales_segment', 'sales_team_expansion',
+                           'hiring_surge', 'hiring_freeze')
   AND (t.ticker IS NOT NULL OR c.cik IS NOT NULL)
 """
 

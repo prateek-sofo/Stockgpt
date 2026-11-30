@@ -347,14 +347,16 @@ def build() -> dict:
                       by_tone={k: int(v) for k, v in today.drop_duplicates("accession")["tone"].value_counts().items()},
                       important=[dict(ticker=r.ticker, name=names.get(r.ticker, ""), title=r.title, why=r.why, tone=r.tone, form=r.form, url=r.url)
                                  for r in top.head(40).itertuples()])
+    from .sources.alltickers import common_stocks
+    common = common_stocks(listed)               # what "listed" means on the page: exchange-listed common stocks
     movers.sort()
     def mv(x):
         return [dict(ticker=t, name=n, chg=c, price=p, line=l) for c, t, n, p, l in x]
     market = dict(as_of=str(as_of.date()), macro=macro, filings=latest,
                   movers=dict(up=mv(movers[::-1][:8]), down=mv(movers[:8])),
-                  counts=dict(listed=len(listed), scored=len(scores), priced=int(sum(r[4] is not None for r in rows)), modelled=len(modelled),
+                  counts=dict(listed=len(common), scored=len(scores), priced=int(sum(r[4] is not None for r in rows)), modelled=len(modelled),
                               with_filings=len(fmap), with_news=len(hmap),
-                              by_exchange={k: int(v) for k, v in listed["exchange"].value_counts().items()}),
+                              by_exchange={k: int(v) for k, v in common["exchange"].value_counts().items()}),
                   news_through=heads["published_at"].max().isoformat() if heads is not None and len(heads) else None,
                   filings_through=str(fil["date"].max().date()) if fil is not None and len(fil) else None)
     (ARTIFACTS / "market.json").write_text(json.dumps(market, separators=(",", ":"), default=str).replace("NaN", "null"))

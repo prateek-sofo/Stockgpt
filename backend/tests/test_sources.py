@@ -193,3 +193,12 @@ def test_yahoo_cache_is_per_day_and_tickers(tmp_path, monkeypatch):
     prices.yahoo(["AAA"], "2026-11-18", cache_dir=tmp_path, pause_s=0)   # same day: resumes from cache
     prices.yahoo(["BBB"], "2026-11-18", cache_dir=tmp_path, pause_s=0)   # other tickers: fetches
     assert calls == [("AAA",), ("BBB",)]
+
+
+def test_common_stocks_drops_otc_warrants_units_preferreds():
+    import pandas as pd
+    from stockgpt.sources.alltickers import common_stocks
+    t = pd.DataFrame([("ABC", 1, "Nasdaq"), ("ABCW", 1, "Nasdaq"), ("ABCU", 1, "Nasdaq"), ("ABCR", 1, "Nasdaq"),
+                      ("XYZ", 2, "NYSE"), ("XYZ.PA", 2, "NYSE"), ("BRK.B", 3, "NYSE"), ("SNOW", 4, "NYSE"),
+                      ("OTCQ", 5, "OTC"), ("CDW", 6, "Nasdaq")], columns=["ticker", "cik", "exchange"])
+    assert set(common_stocks(t)["ticker"]) == {"ABC", "XYZ", "BRK.B", "SNOW", "CDW"}

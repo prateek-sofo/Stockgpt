@@ -114,7 +114,7 @@ export default function Market() {
         <Movers title={`Biggest gains on ${day(data.as_of)}`} rows={data.movers.up} />
         <Movers title={`Biggest drops on ${day(data.as_of)}`} rows={data.movers.down} />
       </div>
-      <p className="mt-4 text-[12.5px] text-ink-500">Tracking {data.counts.listed.toLocaleString()} listed tickers ({Object.entries(data.counts.by_exchange).map(([k, v]) => `${k} ${v.toLocaleString()}`).join(", ")}); {data.counts.priced.toLocaleString()} have a current price. Movers are limited to stocks trading at least $5M a day.</p>
+      <p className="mt-4 text-[12.5px] text-ink-500">Tracking {data.counts.listed.toLocaleString()} exchange-listed common stocks ({Object.entries(data.counts.by_exchange).map(([k, v]) => `${k} ${v.toLocaleString()}`).join(", ")}); {data.counts.priced.toLocaleString()} have a current price. Movers are limited to stocks trading at least $5M a day.</p>
     </div>
   );
 }

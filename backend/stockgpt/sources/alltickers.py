@@ -31,6 +31,25 @@ def listed() -> pd.DataFrame:
     return t.drop_duplicates("ticker")[["ticker", "name", "cik", "exchange"]]
 
 
+EXCHANGES = {"Nasdaq", "NYSE", "CBOE", "TXSE"}   # NYSE American and Arca report as NYSE in the SEC file
+
+
+def common_stocks(t: pd.DataFrame) -> pd.DataFrame:
+    """Exchange-listed common stocks only: drops OTC and unknown venues, preferreds (ABC.PA), and
+    the warrants, units and rights a SPAC lists beside its shares (ABCW, ABCU, ABCR, ABC.WS)."""
+    t = t[t["exchange"].isin(EXCHANGES)]
+    tk = t["ticker"].astype(str)
+    same_co = set(zip(t["cik"], tk))
+    def extra(cik, s):
+        if ".WS" in s or ".U" == s[-2:] or ".R" == s[-2:] or (("." in s) and s.split(".")[1][:1] == "P"):
+            return True
+        for n in (2, 1):                       # base + W / WS / U / R suffix, base listed by the same company
+            if len(s) > n and s[-n:] in ("W", "WS", "U", "R") and (cik, s[:-n]) in same_co:
+                return True
+        return False
+    return t[[not extra(c, s) for c, s in zip(t["cik"], tk)]]
+
+
 def build(days: int = 400, fresh: bool = True, refresh: bool = False) -> pd.DataFrame:
     t = listed()
     t.to_parquet(LISTED, index=False)
