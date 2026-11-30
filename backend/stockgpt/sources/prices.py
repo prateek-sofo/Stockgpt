@@ -81,9 +81,13 @@ def yahoo(tickers: list[str], start: str, batch: int = 100, pause_s: float = 2.0
     cache.mkdir(parents=True, exist_ok=True)
     syms = sorted(tickers)
     frames = []
+    import hashlib
+    today = pd.Timestamp.now("America/New_York").strftime("%Y-%m-%d")
     for i in range(0, len(syms), batch):
         chunk = syms[i:i + batch]
-        f = cache / f"batch_{i // batch:04d}_{start}.parquet"
+        # resume key: the same tickers, start and download day (a later day must fetch new bars)
+        key = hashlib.sha1(",".join(chunk).encode()).hexdigest()[:10]
+        f = cache / f"batch_{start}_{today}_{key}.parquet"
         if f.exists():
             frames.append(pd.read_parquet(f))
             continue

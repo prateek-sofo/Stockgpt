@@ -177,3 +177,19 @@ def test_lake_news_is_point_in_time_and_mapped(monkeypatch):
     # a story fetched days late is visible no earlier than publish + 6 h, never before it was published
     assert out.loc["late find", "published_at"] == pd.Timestamp("2026-03-02 20:00", tz="UTC")
     assert out.loc["on time", "published_at"] == pd.Timestamp("2026-03-03 14:05", tz="UTC")
+
+
+def test_yahoo_cache_is_per_day_and_tickers(tmp_path, monkeypatch):
+    import sys, types
+    import pandas as pd
+    from stockgpt.sources import prices
+    calls = []
+    def download(syms, **k):
+        calls.append(tuple(syms))
+        idx = pd.MultiIndex.from_product([["Close", "Open", "High", "Low", "Volume"], syms])
+        return pd.DataFrame([[1.0] * len(idx)], index=pd.DatetimeIndex(["2026-11-20"], name="Date"), columns=idx)
+    monkeypatch.setitem(sys.modules, "yfinance", types.SimpleNamespace(download=download))
+    prices.yahoo(["AAA"], "2026-11-18", cache_dir=tmp_path, pause_s=0)
+    prices.yahoo(["AAA"], "2026-11-18", cache_dir=tmp_path, pause_s=0)   # same day: resumes from cache
+    prices.yahoo(["BBB"], "2026-11-18", cache_dir=tmp_path, pause_s=0)   # other tickers: fetches
+    assert calls == [("AAA",), ("BBB",)]
