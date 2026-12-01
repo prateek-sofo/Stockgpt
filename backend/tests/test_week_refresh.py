@@ -24,3 +24,10 @@ def test_refresh_needs_header(monkeypatch):
     assert c.post("/api/run").status_code == 403
     monkeypatch.setattr(api.threading, "Thread", lambda target, daemon: type("T", (), {"start": lambda self: None})())
     assert c.post("/api/run", headers={"X-StockGPT": "refresh"}).json()["started"] is True
+
+
+def test_liquid_mask_ignores_missing_option_data():
+    from stockgpt.universe import liquid_mask
+    idx = pd.MultiIndex.from_product([[pd.Timestamp("2026-11-30")], ["A", "B"]], names=["date", "ticker"])
+    p = pd.DataFrame(dict(prev_close=50.0, log_adv20=9.0, log_opt_vol20=[np.nan, 1.0], atm_spread=[np.nan, 0.5]), index=idx)
+    assert liquid_mask(p).tolist() == [True, False]

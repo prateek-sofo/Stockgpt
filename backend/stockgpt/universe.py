@@ -13,10 +13,14 @@ def liquid_mask(panel: pd.DataFrame, cfg=None) -> pd.Series:
     price_ok = panel["prev_close"] >= cfg.min_price
     adv_ok = (10 ** panel["log_adv20"].fillna(0)) >= cfg.min_avg_dollar_volume
     m = price_ok & adv_ok
+    # option filters only where option data was recorded: snapshots cover recent days only, and treating
+    # "unknown" as "no volume" emptied the universe on every day once the first snapshots arrived
     if "log_opt_vol20" in panel:
-        m &= (10 ** panel["log_opt_vol20"].fillna(0) - 1) >= cfg.min_avg_option_volume
+        v = panel["log_opt_vol20"]
+        m &= v.isna() | ((10 ** v - 1) >= cfg.min_avg_option_volume)
     if "atm_spread" in panel:
-        m &= panel["atm_spread"].fillna(1) <= cfg.max_option_spread_pct
+        sp = panel["atm_spread"]
+        m &= sp.isna() | (sp <= cfg.max_option_spread_pct)
     # cap by dollar volume rank per day
     rank = panel["log_adv20"].where(m).groupby(level="date").rank(ascending=False)
     return (m & (rank <= cfg.max_names)).rename("liquid")
