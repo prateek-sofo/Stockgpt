@@ -174,7 +174,8 @@ def pick_sides(liq: pd.DataFrame, k: int, buckets: int = 5) -> tuple[pd.DataFram
     each group, so every buy has a short of similar beta and the two books move alike with the
     market. Removing beta from the score alone (rank_score) balances the books on average but can
     leave a large gap on a given day; matching inside groups bounds it every day."""
-    if not SETTINGS.risk.beta_neutral or "beta_60" not in liq or len(liq) < 10 * buckets or k < buckets:
+    if (not SETTINGS.risk.beta_neutral or "beta_60" not in liq or len(liq) < 10 * buckets or k < buckets
+            or liq["beta_60"].notna().sum() < 10 * buckets):       # a day without betas: plain ranking
         liq = liq.assign(rank_mu=rank_score(liq))
         return liq.nlargest(k, "rank_mu"), liq.nsmallest(k, "rank_mu")
     beta = liq["beta_60"].astype(float)
