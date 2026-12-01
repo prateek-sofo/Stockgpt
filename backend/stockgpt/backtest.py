@@ -168,6 +168,11 @@ def rank_score(day: pd.DataFrame) -> pd.Series:
     return mu - slope * b
 
 
+def _i(v) -> int:
+    """int for the trade log; a field missing on a day (NaN) logs as 0 instead of stopping the run."""
+    return int(v) if pd.notna(v) else 0
+
+
 def pick_sides(liq: pd.DataFrame, k: int, buckets: int = 5) -> tuple[pd.DataFrame, pd.DataFrame]:
     """The k stocks to buy and the k to short on one day. With beta_neutral on, the day's stocks are
     split into five groups by market sensitivity and the strongest and weakest k/5 are taken inside
@@ -246,8 +251,8 @@ def simulate(sig: pd.DataFrame, straddles: bool = True) -> dict:
                                    conf=round(row.conf, 4), ev=round(row.ev_cal, 4), ev_raw=round(row.ev, 4), strike=float(row.strike),
                                    entry=round(float(row.opt_paid), 3), ret=round(float(row.opt_ret), 4),
                                    risk_frac=round(float(f), 4), pnl=round(float(eq_o * f * max(row.opt_ret, -1)), 2),
-                                   stock_move=round(float(row.r_oc), 4), hit=int(row.hit),
-                                   earnings=int(row.is_earnings), moneyness=float(row.moneyness)))
+                                   stock_move=round(float(row.r_oc), 4), hit=_i(row.hit),
+                                   earnings=_i(row.is_earnings), moneyness=float(row.moneyness)))
         sp = _select_stock(day, 2 * r.rank_k if r.stock_selection == "rank" else r.max_positions)
         if len(sp):
             # equal weight across the long and short books (inverse-vol sizing was tested and did worse:
@@ -261,7 +266,7 @@ def simulate(sig: pd.DataFrame, straddles: bool = True) -> dict:
                                    strategy="stock_daytrade", conf=round(row.conf, 4), ev=round(float(row.exp_ret), 5),
                                    strike=None, entry=round(float(row.open_px), 2), ret=round(float(row.stock_ret), 5),
                                    risk_frac=round(notional, 4), pnl=round(float(eq_s * notional * row.stock_ret), 2),
-                                   stock_move=round(float(row.r_oc), 4), hit=int(row.hit), earnings=int(row.is_earnings)))
+                                   stock_move=round(float(row.r_oc), 4), hit=_i(row.hit), earnings=_i(row.is_earnings)))
         # earnings straddles (entered at prior close, priced at prior-day IV)
         er = day[(day["is_earnings"] == 1) & day["liquid"] & day["hist_earn_move"].notna()] if straddles else day.iloc[:0]
         pnl_e = 0.0
@@ -301,7 +306,7 @@ def simulate(sig: pd.DataFrame, straddles: bool = True) -> dict:
                                            ev=round(float(row.mu5), 4), strike=None, entry=round(float(row.open_px), 2),
                                            ret=round(rr, 5), risk_frac=round(1 / (5 * k5), 4),
                                            pnl=round(eq_w * rr / (5 * k5), 2), stock_move=round(float(row.r_fwd5), 4),
-                                           hit=int(rr > 0), earnings=int(row.is_earnings)))
+                                           hit=int(rr > 0), earnings=_i(row.is_earnings)))
             else:
                 swing_queue.append(0.0)
             if len(swing_queue) > 4:
