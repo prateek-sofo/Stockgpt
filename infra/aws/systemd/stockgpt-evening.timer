@@ -1,8 +1,8 @@
 [Unit]
-Description=StockGPT evening scan, weekdays 16:45 New York time: today's close in, picks for the next session
+Description=StockGPT evening scan, weekdays 17:00 New York time: today's close in, picks for the next session
 
 [Timer]
-OnCalendar=Mon..Fri *-*-* 16:45:00 America/New_York
+OnCalendar=Mon..Fri *-*-* 17:00:00 America/New_York
 Unit=stockgpt-daily.service
 Persistent=false
 

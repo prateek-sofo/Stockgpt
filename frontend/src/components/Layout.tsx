@@ -1,5 +1,5 @@
 import clsx from "clsx";
-import { Activity, BarChart3, Calculator, CalendarCheck, Database, Globe2, LineChart, List, Menu, Moon, Search, Sun, Sunrise, Telescope } from "lucide-react";
+import { Activity, BarChart3, Calculator, CalendarCheck, Database, Globe2, LineChart, List, Menu, Moon, Search, Sun, Sunrise, Telescope, GraduationCap } from "lucide-react";
 import { useEffect, useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { STATIC, useApi } from "../lib/api";
@@ -16,6 +16,7 @@ const NAV: { group?: string; items: { to: string; label: string; icon: typeof Ac
   { group: "Research", items: [
     { to: "/stocks", label: "Stocks", icon: List },
     { to: "/performance", label: "Backtest", icon: BarChart3 },
+    { to: "/learning", label: "Learning loop", icon: GraduationCap },
     { to: "/longterm", label: "Long-term", icon: Telescope },
   ] },
   { group: "Tools", items: [

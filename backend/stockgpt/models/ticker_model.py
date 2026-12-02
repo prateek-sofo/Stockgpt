@@ -100,6 +100,8 @@ class HierarchicalModel:
         models = getattr(self, "gbms", None) or [self.gbm]
         mu_gbm = np.mean([m.predict(X) for m in models], axis=0)
         mu = (1 - GBM_WEIGHT) * mu_lin + GBM_WEIGHT * mu_gbm
+        from ..learn import adjust                     # the learning loop's promoted corrections (learn.policy.json)
+        mu = adjust(df, mu)
         absz = np.clip(self.mag.predict(X), 0.3, 8)
         s = absz * np.sqrt(np.pi / 2)
         p_raw = norm.cdf(mu / s)

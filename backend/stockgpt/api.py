@@ -112,6 +112,12 @@ def journal_day(day: str):
     return _load(f"journal/{day}.json")
 
 
+@app.get("/api/learn")
+def learn_report():
+    """The learning loop: graded picks, causes of misses, signal decay, corrections tested (stockgpt.learn)."""
+    return _load("learn/report.json")
+
+
 @app.get("/api/intraday")
 def intraday_feed():
     """The two-minute loop's alerts and its scorecard (python -m stockgpt.intraday loop)."""

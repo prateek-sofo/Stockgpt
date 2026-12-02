@@ -190,6 +190,10 @@ def final_model(panel, features, cal_slope, max_rows: int = 3_000_000):
     keep = [c for c in panel.columns if c in set(features) | {"z_oc", "y_dir", "r_oc", "sig_d", "z5_x", SETTINGS.model.target}]
     assert SETTINGS.model.target in keep, f"target {SETTINGS.model.target} is not in the panel"
     train = panel.loc[panel.index.get_level_values("date") < last, keep]
+    from .learn import policy
+    if policy()["train_sessions"]:                         # learning policy: recent sessions only
+        d = train.index.get_level_values("date").unique().sort_values()
+        train = train[train.index.get_level_values("date") >= d[max(0, len(d) - policy()["train_sessions"])]]
     train = train.iloc[-max_rows:] if len(train) > max_rows else train      # most recent rows (memory)
     m = HierarchicalModel(features).fit(train)
     del train
@@ -298,6 +302,11 @@ def run(scan_only: bool = False, reuse: bool = False):
         log(f"last close {pd.Timestamp(last).date()}; scanning for {pd.Timestamp(tables['prices']['date'].max()).date()}")
     panel = build_panel(tables)
     feats = feature_columns(panel)
+    from . import learn
+    pol = learn.policy()
+    if pol["drop_features"]:
+        feats = [f for f in feats if f not in set(pol["drop_features"])]
+        log(f"learning policy v{pol['version']}: dropped {', '.join(pol['drop_features'])}")
     log(f"panel {panel.shape}  features={len(feats)}")
 
     bt_path = ARTIFACT_DIR / "oos_predictions.parquet"
@@ -377,6 +386,15 @@ def run(scan_only: bool = False, reuse: bool = False):
             log("  skipped: not enough memory")
     brief["made_at"] = pd.Timestamp.now(tz="UTC").isoformat(timespec="seconds")      # when this scan was produced
     _write("brief.json", brief)
+    try:                                                   # the learning loop's record of this prediction
+        sd = pd.Timestamp(brief["scan_date"])
+        today = panel.xs(sd, level="date", drop_level=False)
+        from .universe import liquid_mask
+        frozen = learn.freeze(today, model.predict(today), feats, liquid_mask(today), sd, brief["made_at"])
+        learn.keep_brief(brief)
+        log(f"learning: snapshot {'saved' if frozen else 'skipped (made after the open)'}")
+    except Exception as e:                                 # never block the picks
+        log(f"learning snapshot failed: {e}")
     dates = panel.index.get_level_values("date").unique()
     _write("meta.json", dict(source=source, generated_at=datetime.now(timezone.utc).isoformat(),
                              data_start=str(dates.min().date()), data_end=str(pd.Timestamp(last_close).date()),

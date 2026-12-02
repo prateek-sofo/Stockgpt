@@ -14,6 +14,7 @@ import Longterm from "./pages/Longterm";
 import Market from "./pages/Market";
 import Planner from "./pages/Planner";
 import Ticker from "./pages/Ticker";
+import Learning from "./pages/Learning";
 
 // a published snapshot cannot use URL paths, so it keeps the route in memory
 const Router = STATIC ? MemoryRouter : BrowserRouter;
@@ -32,6 +33,7 @@ createRoot(document.getElementById("root")!).render(
           <Route path="planner" element={<Planner />} />
           <Route path="longterm" element={<Longterm />} />
           <Route path="data" element={<Data />} />
+          <Route path="learning" element={<Learning />} />
           <Route path="t/:sym" element={<Ticker />} />
         </Route>
       </Routes>
