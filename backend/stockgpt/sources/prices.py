@@ -82,10 +82,10 @@ def yahoo(tickers: list[str], start: str, batch: int = 100, pause_s: float = 2.0
     syms = sorted(tickers)
     frames = []
     import hashlib
-    today = pd.Timestamp.now("America/New_York").strftime("%Y-%m-%d")
+    today = pd.Timestamp.now("America/New_York").strftime("%Y-%m-%d-%H")    # resume within the hour, never reuse an earlier download
     for i in range(0, len(syms), batch):
         chunk = syms[i:i + batch]
-        # resume key: the same tickers, start and download day (a later day must fetch new bars)
+        # resume key: the same tickers, start and download hour (a later run must fetch new bars)
         key = hashlib.sha1(",".join(chunk).encode()).hexdigest()[:10]
         f = cache / f"batch_{start}_{today}_{key}.parquet"
         if f.exists():
