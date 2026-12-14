@@ -112,7 +112,8 @@ if [[ $MODE != tracker ]]; then
   step "record today's predictions (locked once the market opens)"
   $PY -m stockgpt.journal issue || true
   mkdir -p "$ROOT/published"                       # small results a tracker-only machine can reuse
-  for f in brief backtest accuracy research ablation universe longterm meta; do cp "$ART/$f.json" "$ROOT/published/" 2>/dev/null || true; done
+  $PY -m stockgpt.sources.street --picks || echo "analyst and insider data not refreshed"
+  for f in picks brief backtest accuracy research ablation universe longterm meta; do cp "$ART/$f.json" "$ROOT/published/" 2>/dev/null || true; done
 else
   for f in "$ROOT"/published/*.json; do [[ -e $f && ! -e $ART/$(basename "$f") ]] && cp "$f" "$ART/"; done
 fi

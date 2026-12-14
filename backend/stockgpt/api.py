@@ -83,6 +83,21 @@ def ticker(symbol: str):
     return _load(f"tickers/{symbol.upper()}.json")
 
 
+@app.get("/api/picks")
+def picks():
+    """High-confidence picks for the week and for three months, with the record behind them (stockgpt.picks)."""
+    return _load("picks.json")
+
+
+@app.get("/api/stock/{symbol}")
+def stock(symbol: str):
+    """The stock page in one answer: recommendation, reasons, risks, analysts, insiders, big holders."""
+    if not re.fullmatch(r"[A-Za-z0-9.\-]{1,10}", symbol):
+        raise HTTPException(400, "bad symbol")
+    from . import stockview
+    return stockview.compose(symbol.upper())
+
+
 @app.get("/api/market")
 def market():
     return _load("market.json")

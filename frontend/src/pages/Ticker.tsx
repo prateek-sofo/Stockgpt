@@ -1,13 +1,14 @@
 import clsx from "clsx";
-import { ArrowLeft, Brain, CalendarClock, ExternalLink, FileText, Newspaper } from "lucide-react";
-import { useState } from "react";
+import { AlertTriangle, ArrowLeft, Brain, Building2, CalendarClock, Check, ExternalLink, FileText, Newspaper, UserRound, Users, X } from "lucide-react";
+import { useState, type ReactNode } from "react";
 import { Link, useParams } from "react-router-dom";
 import { Bar, BarChart, CartesianGrid, Cell, Legend, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import CandleChart from "../components/CandleChart";
 import { Card, chartTooltip, ErrorBox, Loading, PageHeader, Pill, SentDot, Stat, Tabs, ToneDot, TonePill } from "../components/ui";
 import { STATIC, useApi, useLive } from "../lib/api";
 import { compact, num, pct, tone, TRAIT_LABEL, usd } from "../lib/format";
-import type { ChainRow, Light, LiveQuote, OptionChain, TickerProfile } from "../lib/types";
+import type { ChainRow, HorizonView, Light, LiveQuote, OptionChain, Read, StockPage, TickerProfile } from "../lib/types";
+import { TenDots } from "./Picks";
 
 function Full({ data }: { data: TickerProfile }) {
   const [range, setRange] = useState<"60" | "120" | "260">("120");
@@ -203,34 +204,202 @@ function LiveCard({ sym }: { sym: string }) {
 
 const day = (s: string) => new Date(s.length > 10 ? s : s + "T12:00:00").toLocaleDateString(undefined, { month: "short", day: "numeric" });
 
+function HorizonCard({ title, v }: { title: string; v?: HorizonView }) {
+  if (!v) return (
+    <div className="card p-5"><div className="t-label">{title}</div>
+      <div className="mt-2 text-[16px] font-semibold text-ink-100">No view</div>
+      <p className="t-small mt-1">The model has no tested record on this stock for this period.</p></div>);
+  const good = v.label === "Likely to rise" || v.label === "Leans up", bad = v.label === "Likely to struggle" || v.label === "Leans down";
+  const m = v.measured;
+  return (
+    <div className="card p-5">
+      <div className="flex items-center justify-between gap-2">
+        <div className="t-label">{title}</div>
+        {v.pick && <span className="chip bg-up/10 text-up">High confidence</span>}
+      </div>
+      <div className={clsx("mt-2 font-[family-name:var(--font-display)] text-[19px] font-semibold tracking-tight", good ? "text-up" : bad ? "text-down" : "text-ink-100")}>{v.label}</div>
+      <div className="mt-3"><TenDots share={m.gained} /></div>
+      <p className="mt-1.5 text-[13.5px] leading-snug text-ink-100">
+        {m.gained == null ? "No record yet for calls like this." : <>In the past, <b className="font-semibold">{Math.round(m.gained * 10)} of 10</b> stocks that looked like this were higher after {v.horizon}.</>}
+      </p>
+      <p className="t-small mt-1">
+        For comparison, {Math.round(v.base_rate * 10)} of 10 is what any stock picked at random managed{v.bar != null ? `; a recommendation needs a score of ${Math.round(v.bar * 100)}, and this one scores ${Math.round(v.confidence * 100)}` : ""}.
+        {m.n ? ` Based on ${m.n.toLocaleString()} past cases.` : ""}
+      </p>
+    </div>
+  );
+}
+
+function ReadBlock({ icon, title, read, children, asOf }: { icon: ReactNode; title: string; read: Read | null; children?: ReactNode; asOf?: string | null }) {
+  return (
+    <Card title={<span className="flex items-center gap-2">{icon}{title}</span>}
+      right={asOf ? <span className="t-small">as of {new Date(asOf).toLocaleDateString(undefined, { month: "short", day: "numeric" })}</span> : undefined}>
+      {read ? (<>
+        <ul className="space-y-1.5">{read.lines.map((l, i) => <li key={i} className={clsx("text-[14px] leading-snug", i === 0 ? "font-medium text-ink-100" : "text-ink-200")}>{l}</li>)}</ul>
+        {children}
+        <p className="t-small mt-3">{read.note}</p>
+      </>) : <p className="t-body text-ink-400">Nothing on record for this stock.</p>}
+    </Card>
+  );
+}
+
+function Recommendation({ sym }: { sym: string }) {
+  const { data: sp, error } = useApi<StockPage>(`stock/${sym}`);
+  const [h, setH] = useState<"week" | "quarter">("week");
+  if (error) return null;
+  if (!sp) return <div className="mb-6 h-40 rounded-lg shimmer" />;
+  const v = sp.view;
+  const cur = v?.[h] ?? v?.week ?? v?.quarter;
+  const a = sp.analysts.data, ins = sp.insiders.data, hold = sp.holders.data;
+  const tot = a && a.buy != null ? (a.buy + (a.hold ?? 0) + (a.sell ?? 0)) || 1 : 1;
+  return (
+    <div className="mb-8">
+      <div className={clsx("rounded-lg border p-5", sp.verdict.tone === "good" ? "border-up/30 bg-up/5" : sp.verdict.tone === "bad" ? "border-down/30 bg-down/5" : "border-ink-700 bg-ink-850")}>
+        <div className="t-label">Our read</div>
+        <div className={clsx("mt-1 font-[family-name:var(--font-display)] text-[26px] font-semibold leading-tight tracking-tight",
+          sp.verdict.tone === "good" ? "text-up" : sp.verdict.tone === "bad" ? "text-down" : "text-ink-100")}>{sp.verdict.label}</div>
+        <p className="mt-1.5 max-w-[80ch] text-[14.5px] leading-snug text-ink-100">{sp.verdict.line}</p>
+      </div>
+
+      <div className="mt-4 grid gap-4 md:grid-cols-2">
+        <HorizonCard title="Short term: the next week" v={v?.week} />
+        <HorizonCard title="Long term: the next three months" v={v?.quarter} />
+      </div>
+
+      <div className="mt-8 grid gap-8 lg:grid-cols-2">
+        <Card title="Why: the evidence, strongest first"
+          right={v?.week && v?.quarter ? <Tabs value={h} onChange={setH} items={[{ v: "week", label: "1 week" }, { v: "quarter", label: "3 months" }]} /> : undefined}>
+          {cur?.reasons.length ? (
+            <ul className="space-y-2.5">
+              {cur.reasons.map((r) => (
+                <li key={r.key} className="flex gap-2.5 text-[14px] leading-snug text-ink-200">
+                  {r.helps ? <Check className="mt-0.5 h-4 w-4 shrink-0 text-up" /> : <X className="mt-0.5 h-4 w-4 shrink-0 text-down" />}
+                  <span>{r.text}</span>
+                </li>))}
+            </ul>) : <p className="t-body text-ink-400">No evidence on file for this stock.</p>}
+          <p className="t-small mt-3">A tick means that, across all past calls, stocks with this trait did better over the holding period. A cross means they did worse.</p>
+        </Card>
+        <Card title={<span className="flex items-center gap-2"><AlertTriangle className="h-4 w-4 text-amber" />Risks</span>}>
+          {sp.risks.length ? (
+            <ul className="space-y-2.5">
+              {sp.risks.filter((r) => !r.horizon || r.horizon === (v?.[h] ? h : v?.week ? "week" : "quarter")).map((r, i) => (
+                <li key={i} className="flex gap-2.5 text-[14px] leading-snug text-ink-200">
+                  <span className={clsx("mt-[7px] h-2 w-2 shrink-0 rounded-full", r.level === "high" ? "bg-down" : r.level === "medium" ? "bg-amber" : "bg-ink-400")} />
+                  <span>{r.text}</span>
+                </li>))}
+            </ul>) : <p className="t-body text-ink-400">No specific risk flags on file. Every stock can still fall.</p>}
+          <p className="t-small mt-3">For a hold of {cur?.horizon ?? "1 week"}. Red is a large or near risk, amber is worth knowing, grey is ordinary.</p>
+        </Card>
+      </div>
+
+      <div className="mt-8 grid gap-8 lg:grid-cols-2">
+        <ReadBlock icon={<Users className="h-4 w-4 text-accent" />} title="What Wall Street analysts say" read={sp.analysts.read} asOf={sp.street_as_of}>
+          {a && a.buy != null && (
+            <div className="mt-3">
+              <div className="flex h-2.5 overflow-hidden rounded-full bg-ink-700">
+                <div className="bg-up" style={{ width: `${(a.buy / tot) * 100}%` }} /><div className="bg-ink-500" style={{ width: `${((a.hold ?? 0) / tot) * 100}%` }} /><div className="bg-down" style={{ width: `${((a.sell ?? 0) / tot) * 100}%` }} />
+              </div>
+              <div className="t-small mt-1 flex justify-between"><span className="text-up">Buy {a.buy}</span><span>Hold {a.hold}</span><span className="text-down">Sell {a.sell}</span></div>
+            </div>)}
+          {!!a?.changes.length && (
+            <table className="mt-3 w-full text-[12.5px]">
+              <tbody>{a.changes.slice(0, 6).map((c, i) => (
+                <tr key={i} className="border-t border-ink-700">
+                  <td className="num py-1.5 pr-2 text-ink-400">{c.date ? day(c.date) : ""}</td>
+                  <td className="pr-2 text-ink-100">{c.firm}</td>
+                  <td className={clsx("pr-2", c.action === "up" ? "text-up" : c.action === "down" ? "text-down" : "text-ink-400")}>
+                    {c.action === "up" ? "Upgraded to " : c.action === "down" ? "Downgraded to " : c.action === "init" ? "Started at " : "Kept at "}{c.to}</td>
+                  <td className="num text-right text-ink-200">{c.target ? `target ${usd(c.target, 0)}` : ""}{c.target && c.target_was && c.target !== c.target_was ? <span className="text-ink-400"> (was {usd(c.target_was, 0)})</span> : ""}</td>
+                </tr>))}</tbody>
+            </table>)}
+        </ReadBlock>
+
+        <ReadBlock icon={<UserRound className="h-4 w-4 text-accent" />} title="What insiders did (past 6 months)" read={sp.insiders.read} asOf={sp.street_as_of}>
+          {!!ins?.trades.length && (
+            <div className="mt-3 max-h-[230px] overflow-auto">
+              <table className="w-full text-[12.5px]">
+                <tbody>{ins.trades.filter((t) => t.kind === "buy" || t.kind === "sell").concat(ins.trades.filter((t) => t.kind !== "buy" && t.kind !== "sell")).slice(0, 14).map((t, i) => (
+                  <tr key={i} className="border-t border-ink-700">
+                    <td className="num py-1.5 pr-2 text-ink-400">{day(t.date)}</td>
+                    <td className="pr-2"><span className="text-ink-100">{t.name}</span><span className="text-ink-400"> · {t.role}</span></td>
+                    <td className={clsx("pr-2", t.kind === "buy" ? "text-up" : t.kind === "sell" ? "text-down" : "text-ink-400")}>
+                      {{ buy: "Bought", sell: "Sold", award: "Share award (pay)", exercise: "Option exercise", gift: "Gift", other: "Other" }[t.kind]}</td>
+                    <td className="num text-right text-ink-200">{t.value ? compact(t.value, "$") : t.shares ? `${compact(t.shares)} sh` : ""}</td>
+                  </tr>))}</tbody>
+              </table>
+            </div>)}
+        </ReadBlock>
+      </div>
+
+      <div className="mt-8 grid gap-8 lg:grid-cols-2">
+        <ReadBlock icon={<Building2 className="h-4 w-4 text-accent" />} title="Big investors holding it" read={sp.holders.read} asOf={sp.street_as_of}>
+          {!!hold?.top.length && (
+            <table className="mt-3 w-full text-[12.5px]">
+              <thead><tr className="text-left"><th className="py-1">Holder</th><th className="text-right">Owns</th><th className="text-right">Change last quarter</th></tr></thead>
+              <tbody>{hold.top.slice(0, 7).map((x, i) => (
+                <tr key={i} className="border-t border-ink-700">
+                  <td className="py-1.5 pr-2 text-ink-100">{x.notable ?? x.name}</td>
+                  <td className="num text-right">{pct(x.pct_held, 1, false)}</td>
+                  <td className={clsx("num text-right", tone(x.change))}>{x.change == null ? "–" : pct(x.change, 1)}</td>
+                </tr>))}</tbody>
+            </table>)}
+        </ReadBlock>
+        <Card title="Key facts">
+          {sp.facts.length ? (
+            <div className="grid grid-cols-2 gap-x-6 gap-y-4">
+              {sp.facts.map((f) => (
+                <div key={f.label} title={f.text}>
+                  <div className="t-label">{f.label}</div>
+                  <div className={clsx("mt-1 text-[16px] font-semibold", f.tone === "good" ? "text-up" : f.tone === "bad" ? "text-down" : f.tone === "watch" ? "text-amber" : "text-ink-100")}>{f.value}</div>
+                  <div className="t-small mt-0.5">{f.text}</div>
+                </div>))}
+            </div>) : <p className="t-body text-ink-400">No company figures on file.</p>}
+          {sp.about && <p className="t-small mt-4 border-t border-ink-700 pt-3">{sp.about}</p>}
+        </Card>
+      </div>
+      {sp.street_source && <p className="t-small mt-3">Analyst, insider and holder data: {sp.street_source}. Shown as reported; not used in the confidence score because there is no history of it on file to test.</p>}
+    </div>
+  );
+}
+
 export default function Ticker() {
   const { sym = "" } = useParams();
   const S = sym.toUpperCase();
   const { data: shard, error } = useApi<Record<string, Light> & { _dates: string[] }>(`light/${/^[A-Z]/.test(S) ? S[0] : "0"}`);
   const { data: full } = useApi<TickerProfile>(`ticker/${S}`);
-  if (error) return <ErrorBox error={error} />;
-  if (!shard) return <Loading />;
-  const d = shard[S];
-  if (!d) return <ErrorBox error={`${S} is not a ticker the SEC lists. Check the symbol, or search by company name on the Stocks page.`} />;
-  const series = d.closes.map((c, i) => ({ d: shard._dates[i], c })).filter((x): x is { d: string; c: number } => x.c != null);
+  if (!shard && !error) return <Loading />;
+  const d = shard?.[S];
+  if (!d) {
+    // no tracker summary for this ticker (or the tracker has not run): the recommendation still stands on its own
+    return (
+      <div>
+        <Link to="/" className="mb-3 inline-flex items-center gap-1 text-[13.5px] text-ink-400 hover:text-ink-100"><ArrowLeft className="h-3.5 w-3.5" />Picks</Link>
+        <PageHeader title={<span className="flex flex-wrap items-center gap-3">{S}<span className="text-[15px] font-normal text-ink-400">{full?.name}</span></span>} sub={full?.sector} />
+        <Recommendation sym={S} />
+        {full && (
+          <details className="mt-4">
+            <summary className="cursor-pointer text-[14px] font-semibold text-ink-100">For analysts: the day-trading model's detail for {S}</summary>
+            <div className="mt-4"><Full data={full} /></div>
+          </details>)}
+      </div>
+    );
+  }
+  const series = d.closes.map((c, i) => ({ d: shard!._dates[i], c })).filter((x): x is { d: string; c: number } => x.c != null);
   const up = series.length > 1 && series[series.length - 1].c >= series[0].c;
   return (
     <div>
-      <Link to="/stocks" className="mb-3 inline-flex items-center gap-1 text-[13.5px] text-ink-400 hover:text-ink-100"><ArrowLeft className="h-3.5 w-3.5" />Stocks</Link>
+      <Link to="/" className="mb-3 inline-flex items-center gap-1 text-[13.5px] text-ink-400 hover:text-ink-100"><ArrowLeft className="h-3.5 w-3.5" />Picks</Link>
       <PageHeader
         title={<span className="flex flex-wrap items-center gap-3">{d.ticker}<span className="text-[15px] font-normal text-ink-400">{d.name}</span></span>}
-        sub={<span className="flex flex-wrap items-center gap-2">{d.exchange}{d.sector && ` · ${d.sector}`}
-          {d.model?.pct != null
-            ? <Pill color="accent">Model rank today: {Math.round(d.model.pct * 100)} of 100{d.model.lean === "up" ? ", leans up" : d.model.lean === "down" ? ", leans down" : ""}{d.model.tested ? "" : " · no tested record"}</Pill>
-            : d.modelled ? <Pill color="accent">Model follows this stock</Pill> : <Pill>Tracked: price, filings and news only</Pill>}
-          {d.model?.action && <Pill color={d.model.action === "BUY" ? "up" : "down"}>{d.model.action === "BUY" ? "Buy idea today" : "Short idea today"}</Pill>}</span>}
+        sub={<span>{d.exchange}{d.sector && ` · ${d.sector}`}</span>}
         right={d.price != null ? <div className="text-right"><div className="num text-[28px] font-semibold">{usd(d.price, 2)}</div>
           <div className={clsx("num text-[13px]", tone(d.chg.d1))}>{pct(d.chg.d1, 1)} on {day(d.as_of!)}</div></div> : <Pill color="amber">No current price</Pill>} />
 
-      {!STATIC && <LiveCard sym={S} />}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[1.25fr_1fr]">
-        <Card title="In plain words">
-          <p className="text-[16px] font-medium leading-snug text-ink-100">{d.summary.line}</p>
+      <Recommendation sym={S} />
+
+      <div className="grid grid-cols-1 gap-8 lg:grid-cols-[1.25fr_1fr]">
+        <Card title="What happened lately">
+          <p className="text-[15px] font-medium leading-snug text-ink-100">{d.summary.line}</p>
           <ul className="mt-3 space-y-2.5">
             {d.summary.points.map((p, i) => (
               <li key={i} className="flex gap-2.5 text-[14px] leading-snug text-ink-200"><ToneDot t={p.tone} /><span>{p.text}</span></li>))}
@@ -259,8 +428,8 @@ export default function Ticker() {
         </Card>
       </div>
 
-      <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <Card title={<span className="flex items-center gap-2"><FileText className="h-4 w-4 text-accent" />SEC filings, past 45 days ({d.filings.length})</span>} pad={false}>
+      <div className="mt-8 grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <Card title={<span className="flex items-center gap-2"><FileText className="h-4 w-4 text-accent" />Company filings, past 45 days ({d.filings.length})</span>} pad={false}>
           <ul className="max-h-[440px] divide-y divide-ink-800 overflow-auto px-5 pb-3">
             {d.filings.map((f, i) => (
               <li key={i} className="py-3">
@@ -287,9 +456,14 @@ export default function Ticker() {
         </Card>
       </div>
 
+      {!STATIC && (
+        <details className="mt-8">
+          <summary className="cursor-pointer text-[14px] font-semibold text-ink-100">For traders: live price and option prices</summary>
+          <div className="mt-4"><LiveCard sym={S} /></div>
+        </details>)}
       {full && (
-        <details className="mt-6">
-          <summary className="cursor-pointer text-[15px] font-semibold text-ink-100">Model detail for {d.ticker}: accuracy, behaviour, earnings history</summary>
+        <details className="mt-4">
+          <summary className="cursor-pointer text-[14px] font-semibold text-ink-100">For analysts: the day-trading model's detail for {d.ticker}</summary>
           <div className="mt-4"><Full data={full} /></div>
         </details>)}
     </div>

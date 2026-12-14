@@ -1,28 +1,27 @@
 import clsx from "clsx";
-import { Activity, BarChart3, Calculator, CalendarCheck, Database, Globe2, LineChart, List, Menu, Moon, Search, Sun, Sunrise, Telescope, GraduationCap } from "lucide-react";
+import { Activity, BarChart3, Calculator, CalendarCheck, ChevronDown, Database, Globe2, LineChart, List, Menu, Moon, Search, Sun, Sunrise, Telescope, GraduationCap } from "lucide-react";
 import { useEffect, useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { STATIC, useApi } from "../lib/api";
 import type { Meta } from "../lib/types";
 
-// The rail groups screens by what you are doing, in the order of a trading day.
-const NAV: { group?: string; items: { to: string; label: string; icon: typeof Activity }[] }[] = [
-  { items: [{ to: "/", label: "Today", icon: Sunrise }] },
-  { group: "The day", items: [
-    { to: "/news", label: "Live news", icon: Activity },
-    { to: "/record", label: "Track record", icon: CalendarCheck },
-    { to: "/market", label: "Market", icon: Globe2 },
-  ] },
-  { group: "Research", items: [
-    { to: "/stocks", label: "Stocks", icon: List },
-    { to: "/performance", label: "Backtest", icon: BarChart3 },
-    { to: "/learning", label: "Learning loop", icon: GraduationCap },
-    { to: "/longterm", label: "Long-term", icon: Telescope },
-  ] },
-  { group: "Tools", items: [
-    { to: "/planner", label: "Planner", icon: Calculator },
-    { to: "/data", label: "Data", icon: Database },
-  ] },
+// The rail is for someone who is not a trader: the picks, how they did, and the backdrop come first.
+// Everything a professional would want is still here, under one "Advanced" group that starts closed.
+type Item = { to: string; label: string; icon: typeof Activity };
+const MAIN: Item[] = [
+  { to: "/", label: "Picks", icon: Sunrise },
+  { to: "/market", label: "Market mood", icon: Globe2 },
+  { to: "/stocks", label: "All stocks", icon: List },
+  { to: "/news", label: "News", icon: Activity },
+];
+const ADVANCED: Item[] = [
+  { to: "/desk", label: "Day-trading desk", icon: LineChart },
+  { to: "/record", label: "Day-trade record", icon: CalendarCheck },
+  { to: "/performance", label: "Backtest", icon: BarChart3 },
+  { to: "/learning", label: "Learning loop", icon: GraduationCap },
+  { to: "/longterm", label: "Fundamentals rank", icon: Telescope },
+  { to: "/planner", label: "Planner", icon: Calculator },
+  { to: "/data", label: "Data", icon: Database },
 ];
 
 function useTheme() {
@@ -45,12 +44,23 @@ function useTheme() {
   return { theme, toggle };
 }
 
+function RailLink({ to, label, icon: Icon }: Item) {
+  return (
+    <NavLink to={to} end={to === "/"}
+      className={({ isActive }) => clsx("flex items-center gap-2.5 rounded-[6px] px-2 py-1.5 text-[13.5px] font-medium transition-colors",
+        isActive ? "bg-ink-850 text-ink-100" : "text-ink-200 hover:bg-ink-800 hover:text-ink-100")}>
+      <Icon className="h-4 w-4 text-ink-400" strokeWidth={1.75} />{label}
+    </NavLink>
+  );
+}
+
 export default function Layout() {
   const { data: meta } = useApi<Meta>("meta");
   const [q, setQ] = useState("");
   const [open, setOpen] = useState(false);
   const nav = useNavigate();
   const loc = useLocation();
+  const [adv, setAdv] = useState(() => ADVANCED.some((i) => window.location.pathname.startsWith(i.to)));
   const { theme, toggle } = useTheme();
   useEffect(() => setOpen(false), [loc.pathname]);
   useEffect(() => {
@@ -69,16 +79,11 @@ export default function Layout() {
           <span className="font-[family-name:var(--font-display)] text-[15px] font-semibold tracking-tight text-ink-100">StockGPT</span>
         </NavLink>
         <nav className="flex-1 overflow-y-auto">
-          {NAV.map((g, i) => (
-            <div key={i} className={clsx(g.group && "mt-4")}>
-              {g.group && <div className="t-rail px-2 pb-1.5">{g.group}</div>}
-              {g.items.map(({ to, label, icon: Icon }) => (
-                <NavLink key={to} to={to} end={to === "/"}
-                  className={({ isActive }) => clsx("flex items-center gap-2.5 rounded-[6px] px-2 py-1.5 text-[13.5px] font-medium transition-colors",
-                    isActive ? "bg-ink-850 text-ink-100" : "text-ink-200 hover:bg-ink-800 hover:text-ink-100")}>
-                  <Icon className="h-4 w-4 text-ink-400" strokeWidth={1.75} />{label}
-                </NavLink>))}
-            </div>))}
+          {MAIN.map((it) => <RailLink key={it.to} {...it} />)}
+          <button onClick={() => setAdv(!adv)} className="t-rail mt-4 flex w-full items-center justify-between px-2 pb-1.5 hover:text-ink-100" aria-expanded={adv}>
+            Advanced<ChevronDown className={clsx("h-3.5 w-3.5 transition-transform", adv && "rotate-180")} />
+          </button>
+          {adv && ADVANCED.map((it) => <RailLink key={it.to} {...it} />)}
         </nav>
         <div className="border-t border-ink-700 px-2 pt-3">
           {meta && (<>
@@ -99,7 +104,7 @@ export default function Layout() {
           <form onSubmit={(e) => { e.preventDefault(); if (q.trim()) nav(`/t/${q.trim().toUpperCase()}`); setQ(""); }}
             className="flex h-[30px] w-full max-w-[300px] items-center gap-2 rounded-[6px] bg-ink-850 px-2.5 focus-within:outline focus-within:outline-2 focus-within:outline-accent">
             <Search className="h-3.5 w-3.5 text-ink-400" />
-            <input id="ticker-search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Jump to a ticker" aria-label="Jump to a ticker"
+            <input id="ticker-search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Look up a stock, e.g. AAPL" aria-label="Look up a stock by its ticker"
               className="w-full bg-transparent text-[13px] text-ink-100 outline-none placeholder:text-ink-400" />
             <kbd className="num hidden text-[11px] text-ink-400 sm:block">⌘K</kbd>
           </form>
@@ -112,7 +117,7 @@ export default function Layout() {
         <main className="mx-auto max-w-[1180px] px-4 py-7 md:px-8">
           <Outlet />
           <footer className="t-small mt-12 border-t border-ink-700 pt-4">
-            Options can lose their full premium. Every figure on this site comes from a stored price, filing or headline and carries its date.
+            Research, not personal investment advice. Stocks can fall, and options can lose their full cost. Every figure on this site comes from a stored price, filing or report and carries its date.
           </footer>
         </main>
       </div>

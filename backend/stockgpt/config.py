@@ -77,6 +77,17 @@ class OptionsConfig:
 
 
 @dataclass
+class PicksConfig:
+    """The confidence gate (picks.py). A call is shown as a pick only above a bar that earlier calls cleared."""
+    target_hit: float = float(os.getenv("STOCKGPT_TARGET_HIT", "0.60"))   # share of earlier picks that must have gained
+    bars: tuple = (0.56, 0.58, 0.60, 0.62, 0.64, 0.66, 0.68, 0.70)        # confidence bars tried, lowest first
+    min_history: int = 150                      # finished picks needed before a bar is trusted
+    min_beat: float = 0.52                      # also more likely than not to beat the average stock
+    max_picks: int = 5
+    per_sector: int = 2
+
+
+@dataclass
 class LLMConfig:
     """Optional Claude news scoring. Falls back to the lexicon scorer when unset."""
     enabled: bool = os.getenv("STOCKGPT_LLM_SCORING", "0") == "1"
@@ -92,6 +103,7 @@ class Settings:
     risk: RiskConfig = field(default_factory=RiskConfig)
     options: OptionsConfig = field(default_factory=OptionsConfig)
     llm: LLMConfig = field(default_factory=LLMConfig)
+    picks: PicksConfig = field(default_factory=PicksConfig)
 
 
 SETTINGS = Settings()

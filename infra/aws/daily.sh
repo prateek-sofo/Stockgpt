@@ -56,6 +56,7 @@ if [[ $MODE == scan ]]; then $PY -m stockgpt.sources.snapshots premarket; fi
 $PY -m stockgpt.sources.assemble --start 2019-01-01
 export STOCKGPT_RETRAIN_DAYS=63
 if [[ $MODE == full ]]; then $PY -m stockgpt.pipeline; else $PY -m stockgpt.pipeline --scan; fi
+$PY -m stockgpt.sources.street --picks || echo "analyst and insider data not refreshed"   # for the stocks on the Picks page
 # the record and the learning loop: freeze pre-open picks, grade closed sessions, explain the misses
 $PY -m stockgpt.journal issue || true
 $PY -m stockgpt.learn daily || echo "learning: daily grading failed"

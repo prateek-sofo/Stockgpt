@@ -214,3 +214,43 @@ export interface WeekIdea { ticker: string; name: string; sector: string; action
   outcome?: { rel_move: number; correct: boolean } }
 export interface WeekAhead { buy_on: string; sell_on: string; sessions: number; scored: number; longs: WeekIdea[]; shorts: WeekIdea[]; plan: string }
 export interface RunStatus { running: boolean; log: string; mode: string | null; started_at?: string; finished_at?: string | null; ok?: boolean | null }
+
+// ---- high-confidence picks (stockgpt/picks.py) and the stock page (stockgpt/stockview.py) ----
+export interface Reason { key: string; label: string; text: string; helps: boolean; weight: number }
+export interface Risk { level: "high" | "medium" | "low"; text: string; horizon?: string }
+export interface Measured { gained: number | null; beat?: number | null; n: number }
+export interface PickCard { ticker: string; name: string; sector: string; price: number | null; horizon: string; days: number; confidence: number;
+  beat: number; measured: Measured; typical_move: number | null; reasons: Reason[]; risks: Risk[] }
+export interface PickCall { date: string; ticker: string; ret: number; market: number; gained: boolean; confidence: number }
+export interface PickWeek { week_of: string; picks: number; right: number; avg_return: number; market: number; calls: PickCall[] }
+export interface PickRecord { picks: number; since?: string; through?: string; gained?: number; beat?: number; avg_return?: number; market?: number;
+  worst?: number; days_with_picks?: number; by_year?: { year: number; picks: number; gained: number; beat: number; avg_return: number; market: number }[]; recent?: PickWeek[] }
+export interface HorizonPicks { label: string; days: number; buy_on?: string; sell_on?: string; bar: number | null; base_rate?: number;
+  bars?: { bar: number; picks: number; gained: number | null; beat: number | null }[]; none_reason: string | null;
+  picks: PickCard[]; watch: PickCard[]; avoid: PickCard[]; record: PickRecord;
+  calibration?: { confidence: number; n: number; gained: number; beat: number }[] }
+export interface OldTally { calls: number; made_money: number; beat_market: number; buys_up: number | null; buy_avg: number | null; shorts_down?: number | null; short_avg: number | null; market: number }
+export interface OldMethod { from_date: string; to_date: string; week: OldTally; year: OldTally; year_sessions: number;
+  days: ({ date: string } & OldTally)[]; down_days: (OldTally & { sessions: number }) | null;
+  calls: { date: string; ticker: string; side: "BUY" | "SHORT"; move: number; market: number; made_money: boolean }[] }
+export interface Lesson { found: string; number: string; change: string }
+export interface Picks { for_date: string; made_at: string; scanned: number; target_hit: number;
+  market: { state: "rising" | "falling" | "mixed" | "unknown"; line: string };
+  horizons: { week?: HorizonPicks; quarter?: HorizonPicks }; old_method?: OldMethod; lessons?: Lesson[] }
+
+export interface HorizonView { label: string; horizon: string; confidence: number; beat: number; measured: Measured; base_rate: number; bar: number | null;
+  pick: boolean; reasons: Reason[]; risks: Risk[] }
+export interface StockView { ticker: string; as_of: string; liquid: boolean; beta: number | null; daily_move: number | null; week?: HorizonView; quarter?: HorizonView }
+export interface Read { tone: Tone; lines: string[]; note: string }
+export interface AnalystData { count: number; buy: number | null; hold: number | null; sell: number | null; buy_share: number | null; consensus: string | null;
+  target_mean: number | null; target_high: number | null; target_low: number | null; price: number | null; upside: number | null;
+  trend: { period: string; buy: number; hold: number; sell: number }[];
+  changes: { date: string | null; firm: string; to: string; was: string; action: string; target: number | null; target_was: number | null }[] }
+export interface InsiderData { months: number; buys: number; sells: number; buyers: number; sellers: number; buy_value: number; sell_value: number;
+  trades: { date: string; name: string; role: string; kind: "buy" | "sell" | "award" | "exercise" | "gift" | "other"; shares: number | null; value: number | null; text: string }[] }
+export interface HolderData { institutions_pct: number | null; insiders_pct: number | null;
+  top: { name: string; notable: string | null; pct_held: number | null; change: number | null; value: number | null; as_of: string | null }[] }
+export interface StockPage { ticker: string; verdict: { label: string; tone: Tone; line: string }; view: StockView | null; risks: Risk[];
+  analysts: { data: AnalystData | null; read: Read | null }; insiders: { data: InsiderData | null; read: Read | null };
+  holders: { data: HolderData | null; read: Read | null }; facts: { label: string; value: string; text: string; tone: Tone }[];
+  about: string | null; street_as_of: string | null; street_source: string | null }

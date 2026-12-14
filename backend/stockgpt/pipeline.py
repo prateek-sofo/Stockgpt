@@ -395,6 +395,20 @@ def run(scan_only: bool = False, reuse: bool = False):
         log(f"learning: snapshot {'saved' if frozen else 'skipped (made after the open)'}")
     except Exception as e:                                 # never block the picks
         log(f"learning snapshot failed: {e}")
+    try:                                                   # high-confidence picks and every stock's plain-words read
+        from . import picks as picks_
+        sd = pd.Timestamp(brief["scan_date"])
+        today = panel.xs(sd, level="date", drop_level=False)
+        allp = pd.concat([preds[[c for c in ("mu", "mu5") if c in preds]],
+                          picks_.predictions(panel)[[c for c in ("mu", "mu5") if c in preds]]])
+        allp = allp[~allp.index.duplicated(keep="first")]
+        allp = allp[allp.index.get_level_values("date") != sd]
+        live = model.predict(today)                        # the scan day itself: the live model's scores
+        allp = pd.concat([allp, live[[c for c in allp.columns if c in live]]]).sort_index()
+        picks_.build(panel, allp, tables, log=log)
+    except Exception as e:                                 # never block the scan
+        import traceback
+        log(f"picks failed: {e}\n{traceback.format_exc()}")
     dates = panel.index.get_level_values("date").unique()
     _write("meta.json", dict(source=source, generated_at=datetime.now(timezone.utc).isoformat(),
                              data_start=str(dates.min().date()), data_end=str(pd.Timestamp(last_close).date()),
