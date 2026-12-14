@@ -3,6 +3,54 @@
 News-driven trading desk: every morning before the open it reads overnight news, scores it, runs a per-ticker model on the liquid options universe, and produces ranked trade tickets for **day trades (shares)**, **options**, **earnings straddles**, plus a **long-term** ranking. Every strategy is walk-forward backtested with realistic costs.
 
 
+## Picks: what the home page shows (December 2026)
+
+The home page is now **Picks**: a short list of stocks, shown only for a holding period where the pick rule passed a
+fixed test on history. Each stock opens a plain-language page: the read, why, risks, the one-week / three-month /
+one-year view, what analysts say, insider trades and large holders. The trading desk, backtests and model pages are
+under **Advanced** in the menu.
+
+* **The rule** (`picks.py`): tradable, profitable companies from the steadiest fifth of stocks (smallest normal daily
+  move), best business numbers first, at most two per sector, five a day. Nothing is fitted.
+* **The test**: over every past day, the rule's picks must have ended the hold higher (after 0.1% cost) at least 60 times
+  in 100 overall **and** at least 50 in 100 in every start year, over at least four years (`STOCKGPT_TARGET_HIT`,
+  `STOCKGPT_FLOOR_YEAR`). If a holding period fails, the page shows no picks for it and prints the numbers.
+* **Why** on each stock page: each fact on file (trend, growth, profit, price paid, the model's rank) with the measured
+  share of stocks in the same position that ended higher; a fact is listed only if the gap is 2 in 100 or more and had
+  the same sign in two thirds of years.
+* **Street data** (`sources/street.py`, Yahoo Finance, kept 20 hours): analyst ratings, targets and rating changes,
+  insider transactions of the past six months, the ten largest institutional holders. Shown as reported; not used in
+  the picks because there is no history of it on file to test. Trades by members of Congress are not in this data.
+* Every day's picks are written to `artifacts/picks_issued/<date>.json` so the record from here on is out of sample.
+
+### What the real-data backtest showed (2019-01 to 2026-12, 600 tradable stocks a day)
+
+The old daily top-10 buy / top-10 short lists, graded on whether the call made money: 48% of 5,040 calls over the
+past year; 56% of 100 in the week of Dec 7 to Dec 11, 2026 (buys were up 34% of the time, shorts fell 78% of the
+time, in a week the average stock fell). On the 67 falling days of the year the buys were up 31% of the time.
+
+Share of cases that ended higher (after 0.1% cost), every tradable stock, every day:
+
+| hold | all stocks | steadiest fifth | its worst start year | jumpiest fifth | its worst start year | the pick rule | its worst start year | test |
+|---|---|---|---|---|---|---|---|---|
+| 1 week | 52 | 53 | 51 (2026) | 49 | 46 (2022) | 53 | 48 (2026) | not passed |
+| 3 months | 56 | 59 | 48 (2022) | 50 | 35 (2021) | 60 | 46 (2022) | not passed |
+| 1 year | 61 | 67 | 54 (2022) | 52 | 17 (2021) | **68** | 50 (2021) | passed |
+
+One-year pick rule: 8,705 finished picks, average +12.7% against +8.0% for the average stock, 58% beat it; one case
+in ten ended at -17% or worse; the worst single pick lost 75%. The 2021 start year passes the 50-in-100 floor by a
+fraction of a point.
+
+Tried and dropped: a fitted confidence score (logistic on the model's rank, trend, volatility and the state of the
+market, walk-forward) with a bar set from its own earlier calls. Its scores did not hold from year to year. One week:
+calls scored 60%+ ended higher 43% of the time in 2021 and 77% in 2025, on 149 clustered days. Three months: calls
+scored 62%+ ended higher 50% of the time against 55% for all stocks, and the top scores were the worst. A
+cross-sectional version (ranks only) at 3, 6 and 12 months did no better than the steadiness group alone.
+
+Limits: the rule was chosen in December 2026 after studying these same years, so the table is a fit to the past,
+not an out-of-sample record. Eight start years is a short history and includes one long fall (2022). The universe is
+today's listed companies, so stocks that were delisted are missing, which flatters every figure in the table.
+
 ## Run it locally (one command)
 
 ```bash
@@ -12,7 +60,7 @@ scripts/local.sh real     # real public data (SEC, Yahoo Finance, FRED): 1.5-3 h
 scripts/local.sh serve    # restart the app on what was built last
 ```
 
-Pages: Morning Brief · **Model Accuracy** (per-stock and index-fund backtests) · Backtest Lab (strategies,
+Pages: **Picks** (home) · stock pages · Market mood · Day-trading desk · **Model Accuracy** (per-stock and index-fund backtests) · Backtest Lab (strategies,
 research holdout, ablation, deflated Sharpe) · Growth Planner · Universe · Long-term · Data & Models.
 Research basis: [docs/RESEARCH.md](docs/RESEARCH.md).
 

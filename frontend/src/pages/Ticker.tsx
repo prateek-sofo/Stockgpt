@@ -7,7 +7,7 @@ import CandleChart from "../components/CandleChart";
 import { Card, chartTooltip, ErrorBox, Loading, PageHeader, Pill, SentDot, Stat, Tabs, ToneDot, TonePill } from "../components/ui";
 import { STATIC, useApi, useLive } from "../lib/api";
 import { compact, num, pct, tone, TRAIT_LABEL, usd } from "../lib/format";
-import type { ChainRow, HorizonView, Light, LiveQuote, OptionChain, Read, StockPage, TickerProfile } from "../lib/types";
+import type { ChainRow, HKey, HorizonView, Light, LiveQuote, OptionChain, Read, StockPage, TickerProfile } from "../lib/types";
 import { TenDots } from "./Picks";
 
 function Full({ data }: { data: TickerProfile }) {
@@ -208,8 +208,8 @@ function HorizonCard({ title, v }: { title: string; v?: HorizonView }) {
   if (!v) return (
     <div className="card p-5"><div className="t-label">{title}</div>
       <div className="mt-2 text-[16px] font-semibold text-ink-100">No view</div>
-      <p className="t-small mt-1">The model has no tested record on this stock for this period.</p></div>);
-  const good = v.label === "Likely to rise" || v.label === "Leans up", bad = v.label === "Likely to struggle" || v.label === "Leans down";
+      <p className="t-small mt-1">Not enough price history on this stock for this period.</p></div>);
+  const good = v.label === "Likely to rise" || v.label === "Leans up", bad = v.label === "Leans down" || v.label === "Below-average odds";
   const m = v.measured;
   return (
     <div className="card p-5">
@@ -220,11 +220,13 @@ function HorizonCard({ title, v }: { title: string; v?: HorizonView }) {
       <div className={clsx("mt-2 font-[family-name:var(--font-display)] text-[19px] font-semibold tracking-tight", good ? "text-up" : bad ? "text-down" : "text-ink-100")}>{v.label}</div>
       <div className="mt-3"><TenDots share={m.gained} /></div>
       <p className="mt-1.5 text-[13.5px] leading-snug text-ink-100">
-        {m.gained == null ? "No record yet for calls like this." : <>In the past, <b className="font-semibold">{Math.round(m.gained * 10)} of 10</b> stocks that looked like this were higher after {v.horizon}.</>}
+        {m.gained == null ? "No record yet for stocks like this." : <>In the past, <b className="font-semibold">{Math.round(m.gained * 100)} of 100</b> stocks {v.pick ? "picked by this rule" : "this steady"} were higher after {v.horizon}.</>}
       </p>
       <p className="t-small mt-1">
-        For comparison, {Math.round(v.base_rate * 10)} of 10 is what any stock picked at random managed{v.bar != null ? `; a recommendation needs a score of ${Math.round(v.bar * 100)}, and this one scores ${Math.round(v.confidence * 100)}` : ""}.
-        {m.n ? ` Based on ${m.n.toLocaleString()} past cases.` : ""}
+        For all stocks the figure is {Math.round(v.base_rate * 100)} of 100.
+        {m.worst_gained != null && m.worst_year != null ? ` In the worst start year (${m.worst_year}) it was ${Math.round(m.worst_gained * 100)} of 100 for stocks like this.` : ""}
+        {m.p10 != null && m.p90 != null ? ` One case in ten ended ${pct(m.p10, 0)} or worse, one in ten ${pct(m.p90, 0)} or better.` : ""}
+        {m.n ? ` ${m.n.toLocaleString()} past cases.` : ""}
       </p>
     </div>
   );
@@ -245,30 +247,32 @@ function ReadBlock({ icon, title, read, children, asOf }: { icon: ReactNode; tit
 
 function Recommendation({ sym }: { sym: string }) {
   const { data: sp, error } = useApi<StockPage>(`stock/${sym}`);
-  const [h, setH] = useState<"week" | "quarter">("week");
+  const [h, setH] = useState<HKey>("year");
   if (error) return null;
   if (!sp) return <div className="mb-6 h-40 rounded-lg shimmer" />;
   const v = sp.view;
-  const cur = v?.[h] ?? v?.week ?? v?.quarter;
+  const cur = v?.[h] ?? v?.year ?? v?.quarter ?? v?.week;
+  const curKey: HKey = v?.[h] ? h : v?.year ? "year" : v?.quarter ? "quarter" : "week";
   const a = sp.analysts.data, ins = sp.insiders.data, hold = sp.holders.data;
   const tot = a && a.buy != null ? (a.buy + (a.hold ?? 0) + (a.sell ?? 0)) || 1 : 1;
   return (
     <div className="mb-8">
-      <div className={clsx("rounded-lg border p-5", sp.verdict.tone === "good" ? "border-up/30 bg-up/5" : sp.verdict.tone === "bad" ? "border-down/30 bg-down/5" : "border-ink-700 bg-ink-850")}>
+      <div className={clsx("rounded-lg border p-5", sp.verdict.tone === "good" ? "border-up/30 bg-up/5" : sp.verdict.tone === "bad" ? "border-down/30 bg-down/5" : sp.verdict.tone === "watch" ? "border-amber/30 bg-amber/5" : "border-ink-700 bg-ink-850")}>
         <div className="t-label">Our read</div>
         <div className={clsx("mt-1 font-[family-name:var(--font-display)] text-[26px] font-semibold leading-tight tracking-tight",
-          sp.verdict.tone === "good" ? "text-up" : sp.verdict.tone === "bad" ? "text-down" : "text-ink-100")}>{sp.verdict.label}</div>
+          sp.verdict.tone === "good" ? "text-up" : sp.verdict.tone === "bad" ? "text-down" : sp.verdict.tone === "watch" ? "text-amber" : "text-ink-100")}>{sp.verdict.label}</div>
         <p className="mt-1.5 max-w-[80ch] text-[14.5px] leading-snug text-ink-100">{sp.verdict.line}</p>
       </div>
 
-      <div className="mt-4 grid gap-4 md:grid-cols-2">
+      <div className="mt-4 grid gap-4 md:grid-cols-3">
         <HorizonCard title="Short term: the next week" v={v?.week} />
-        <HorizonCard title="Long term: the next three months" v={v?.quarter} />
+        <HorizonCard title="Medium term: three months" v={v?.quarter} />
+        <HorizonCard title="Long term: one year" v={v?.year} />
       </div>
 
       <div className="mt-8 grid gap-8 lg:grid-cols-2">
-        <Card title="Why: the evidence, strongest first"
-          right={v?.week && v?.quarter ? <Tabs value={h} onChange={setH} items={[{ v: "week", label: "1 week" }, { v: "quarter", label: "3 months" }]} /> : undefined}>
+        <Card title="Why: the facts that mattered in the past"
+          right={v?.week && v?.year ? <Tabs value={curKey} onChange={setH} items={[{ v: "week", label: "1 week" }, { v: "quarter", label: "3 months" }, { v: "year", label: "1 year" }]} /> : undefined}>
           {cur?.reasons.length ? (
             <ul className="space-y-2.5">
               {cur.reasons.map((r) => (
@@ -277,12 +281,12 @@ function Recommendation({ sym }: { sym: string }) {
                   <span>{r.text}</span>
                 </li>))}
             </ul>) : <p className="t-body text-ink-400">No evidence on file for this stock.</p>}
-          <p className="t-small mt-3">A tick means that, across all past calls, stocks with this trait did better over the holding period. A cross means they did worse.</p>
+          <p className="t-small mt-3">A tick means stocks in the same position ended higher more often than all stocks, in most years. A cross means less often. Facts that made no steady difference are left out.</p>
         </Card>
         <Card title={<span className="flex items-center gap-2"><AlertTriangle className="h-4 w-4 text-amber" />Risks</span>}>
           {sp.risks.length ? (
             <ul className="space-y-2.5">
-              {sp.risks.filter((r) => !r.horizon || r.horizon === (v?.[h] ? h : v?.week ? "week" : "quarter")).map((r, i) => (
+              {sp.risks.filter((r) => !r.horizon || r.horizon === curKey).map((r, i) => (
                 <li key={i} className="flex gap-2.5 text-[14px] leading-snug text-ink-200">
                   <span className={clsx("mt-[7px] h-2 w-2 shrink-0 rounded-full", r.level === "high" ? "bg-down" : r.level === "medium" ? "bg-amber" : "bg-ink-400")} />
                   <span>{r.text}</span>
@@ -357,7 +361,7 @@ function Recommendation({ sym }: { sym: string }) {
           {sp.about && <p className="t-small mt-4 border-t border-ink-700 pt-3">{sp.about}</p>}
         </Card>
       </div>
-      {sp.street_source && <p className="t-small mt-3">Analyst, insider and holder data: {sp.street_source}. Shown as reported; not used in the confidence score because there is no history of it on file to test.</p>}
+      {sp.street_source && <p className="t-small mt-3">Analyst, insider and holder data: {sp.street_source}. Shown as reported; not used in the picks because there is no history of it on file to test.</p>}
     </div>
   );
 }

@@ -25,28 +25,38 @@ def _view(symbol: str) -> dict | None:
     return json.loads(f.read_text()).get(symbol) if f.exists() else None
 
 
+HKEYS = ("week", "quarter", "year")
+
+
 def verdict(view: dict | None) -> dict:
-    """One word and one sentence. Buy only when a call clears the confidence bar."""
-    if not view or not (view.get("week") or view.get("quarter")):
-        return dict(label="No view", tone="info", line="The model does not follow this stock closely enough to give a view. The facts below still apply.")
-    w, q = view.get("week") or {}, view.get("quarter") or {}
+    """One word and one sentence. Buy only when the stock is one of the rule's picks for a holding
+    period whose record passed the test."""
+    hs = [(k, view[k]) for k in HKEYS if view and view.get(k)]
+    if not hs:
+        return dict(label="No view", tone="info", line="There is not enough price history on this stock to give a view. The facts below still apply.")
     def said(x):
         m = x.get("measured") or {}
-        return f"calls scored like this one gained {m['gained'] * 100:.0f}% of the time ({m['n']:,} past cases)" if m.get("gained") is not None else ""
-    if not view.get("liquid", True) and (w.get("pick") or q.get("pick") or "Likely to rise" in (w.get("label"), q.get("label"))):
-        return dict(label="Leans up", tone="good", line="The evidence leans up, but the stock trades too thinly for the model to recommend it. " + said(w or q).capitalize() + ".")
-    if w.get("pick") and q.get("pick"):
-        return dict(label="Buy", tone="good", line=f"High confidence for both the coming week and the next three months. Over a week, {said(w)}.")
-    if w.get("pick"):
-        return dict(label="Buy for the week", tone="good", line=f"High confidence for the coming week: {said(w)}. The three-month read is “{(q.get('label') or 'no view').lower()}”.")
-    if q.get("pick"):
-        return dict(label="Buy to hold", tone="good", line=f"High confidence for the next three months: {said(q)}. The one-week read is “{(w.get('label') or 'no view').lower()}”.")
-    labels = {w.get("label"), q.get("label")}
-    if "Likely to struggle" in labels and not labels & {"Leans up", "Likely to rise"}:
-        return dict(label="Avoid for now", tone="bad", line=f"The evidence points down: {said(w if w.get('label') == 'Likely to struggle' else q)}.")
-    if labels & {"Leans up", "Likely to rise"} and not labels & {"Likely to struggle", "Leans down"}:
-        return dict(label="Watch", tone="info", line="The evidence leans up but does not clear the confidence bar, so this is not a recommendation.")
-    return dict(label="No clear edge", tone="info", line="Nothing in the evidence separates this stock from the average one right now. That is the usual state for most stocks.")
+        if m.get("gained") is None:
+            return ""
+        s = f"stocks like this were higher after {x['horizon']} in {m['gained'] * 100:.0f} of 100 past cases"
+        if m.get("worst_gained") is not None:
+            s += f" (and in {m['worst_gained'] * 100:.0f} of 100 in the worst start year, {m['worst_year']})"
+        return s
+    picks = [x for _, x in hs if x.get("pick")]
+    up = [x for _, x in hs if x.get("label") in ("Leans up", "Likely to rise")]
+    down = [x for _, x in hs if x.get("label") in ("Leans down", "Below-average odds")]
+    if picks and view.get("liquid", True):
+        x = picks[-1]
+        return dict(label="Buy to hold", tone="good",
+                    line=f"A high-confidence pick for a hold of {' and '.join(p['horizon'] for p in picks)}: {said(x)}. That is still not a promise for this one stock.")
+    if up and not down:
+        x = up[-1]
+        thin = "" if view.get("liquid", True) else " It trades too thinly to be recommended."
+        return dict(label="Leans up", tone="good", line=f"Over {x['horizon']}, {said(x)}. It is not one of today's picks, so this is not a recommendation.{thin}")
+    if down:
+        x = down[-1]
+        return dict(label="Higher risk", tone="watch", line=f"Over {x['horizon']}, {said(x)}, which is below the figure for all stocks ({x.get('base_rate', 0) * 100:.0f}). Its price also swings more than most.")
+    return dict(label="No clear edge", tone="info", line="Nothing measured separates this stock from the average one right now. That is the usual state for most stocks.")
 
 
 def analysts_read(a: dict | None) -> dict | None:
@@ -169,9 +179,9 @@ def compose(symbol: str, offline: bool = False) -> dict:
     view = _view(symbol)
     s = street.get(symbol, offline=offline)
     risks = street_risks(s)
-    for h in ("week", "quarter"):
+    for h in HKEYS:                                           # risks tied to a holding period carry it, so the page can show the right ones
         for r in ((view or {}).get(h) or {}).get("risks", []):
-            if r["text"] not in {x["text"] for x in risks} and not (r["text"].startswith("The company reports earnings") and any("Earnings are due" in x["text"] for x in risks)):
+            if not (r["text"].startswith("The company reports earnings") and any("Earnings are due" in x["text"] for x in risks)):
                 risks.append(dict(r, horizon=h))
     order = {"high": 0, "medium": 1, "low": 2}
     risks.sort(key=lambda r: order.get(r["level"], 3))

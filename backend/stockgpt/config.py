@@ -78,11 +78,11 @@ class OptionsConfig:
 
 @dataclass
 class PicksConfig:
-    """The confidence gate (picks.py). A call is shown as a pick only above a bar that earlier calls cleared."""
-    target_hit: float = float(os.getenv("STOCKGPT_TARGET_HIT", "0.60"))   # share of earlier picks that must have gained
-    bars: tuple = (0.56, 0.58, 0.60, 0.62, 0.64, 0.66, 0.68, 0.70)        # confidence bars tried, lowest first
-    min_history: int = 150                      # finished picks needed before a bar is trusted
-    min_beat: float = 0.52                      # also more likely than not to beat the average stock
+    """The gate on picks (picks.py): how often the rule's past picks must have ended higher."""
+    target_hit: float = float(os.getenv("STOCKGPT_TARGET_HIT", "0.60"))   # share of all past picks that ended higher
+    floor_year: float = float(os.getenv("STOCKGPT_FLOOR_YEAR", "0.50"))   # and at least this share in every start year
+    min_years: int = 4                          # start years needed before the test counts
+    min_daily_move: float = 0.004               # below this a price is usually pinned (a takeover at a fixed price)
     max_picks: int = 5
     per_sector: int = 2
 

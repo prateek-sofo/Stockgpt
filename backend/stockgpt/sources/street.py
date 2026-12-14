@@ -205,7 +205,8 @@ def get(symbol: str, max_age_h: float = TTL_H, offline: bool = False) -> dict | 
 def prefetch(symbols: list[str], pause_s: float = 0.6) -> int:
     n = 0
     for s in symbols:
-        if get(s):
+        got = get(s)
+        if got and any(got.get(k) for k in ("analysts", "insiders", "holders")):
             n += 1
         time.sleep(pause_s)
     return n
