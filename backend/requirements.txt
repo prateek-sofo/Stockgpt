@@ -1,7 +1,7 @@
 numpy>=2.0
 pandas>=2.2
 pyarrow>=16
-scikit-learn>=1.5
+scikit-learn>=1.10.0
 lightgbm>=4.3
 scipy>=1.13
 fastapi>=0.115
