@@ -621,7 +621,13 @@ def build(panel: pd.DataFrame, preds: pd.DataFrame, tables: dict, log=print) -> 
         (vdir / f"{k}.json").write_text(json.dumps(v, separators=(",", ":")))
     try:                                                   # the same evidence, as trade tickets for each way of trading
         from . import trades
-        trades.build(ev, tables, mkt, rule_all, log=log)
+        made = trades.build(ev, tables, mkt, rule_all, log=log)
+        try:                                               # the forward test follows the new tickets
+            from . import paper
+            acct = paper.step(made)
+            log(f"paper account: {len(acct['positions'])} open, {len(acct['closed'])} closed")
+        except Exception as e:
+            log(f"paper account not updated: {e}")
     except Exception as e:                                 # never block the picks
         import traceback
         log(f"trades failed: {e}\n{traceback.format_exc()}")

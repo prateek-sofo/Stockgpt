@@ -78,6 +78,20 @@ export function Share({ label, v, color = "var(--color-ink-300)" }: { label: str
   );
 }
 
+const TONE = { good: "bg-up", bad: "bg-down", watch: "bg-amber" } as const;
+
+/** The strongest signal on file for a ticket, as one quiet line; the rest are on the stock's page. */
+export function TopSignal({ t }: { t: Ticket }) {
+  const g = t.signals?.[0];
+  if (!g) return null;
+  return (
+    <div className="mt-1.5 flex max-w-[300px] items-start gap-1.5 text-[12px] leading-snug text-ink-200" title={t.signals!.map((x) => x.text).join("\n")}>
+      <span className={clsx("mt-[5px] h-1.5 w-1.5 shrink-0 rounded-full", TONE[g.tone])} />
+      <span className="line-clamp-2">{g.text}{t.signals!.length > 1 && <span className="text-ink-400"> +{t.signals!.length - 1} more</span>}</span>
+    </div>
+  );
+}
+
 /** The table of tickets: one order per row. */
 export function TicketTable({ rows, onOpen, quiet }: { rows: Ticket[]; onOpen: (t: Ticket) => void; quiet?: boolean }) {
   return (
@@ -114,6 +128,7 @@ export function TicketTable({ rows, onOpen, quiet }: { rows: Ticket[]; onOpen: (
               <td>
                 <div className="text-[14px] font-semibold text-ink-100">{t.ticker}</div>
                 <div className="t-small max-w-[180px] truncate">{t.name}</div>
+                <TopSignal t={t} />
               </td>
               <td>
                 <ActionPill action={t.action} quiet={quiet} />

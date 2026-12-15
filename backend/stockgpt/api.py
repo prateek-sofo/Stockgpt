@@ -145,8 +145,14 @@ def picks():
 
 @app.get("/api/trades")
 def trades():
-    """Trade tickets for each way of trading, with the tested record behind each rule (stockgpt.trades)."""
-    return _load("trades.json")
+    """Trade tickets for each way of trading, with the tested record behind each rule (stockgpt.trades), and
+    for each idea the strong signals on file (insider buying, analyst changes, big holders, news)."""
+    from . import signals
+    out = _load("trades.json")
+    for s in out.get("strategies", []):
+        for c in s.get("ideas", []) + s.get("watch", []):
+            c["signals"] = signals.for_symbol(c["ticker"], top=3)
+    return out
 
 
 @app.get("/api/plans")
@@ -157,12 +163,35 @@ def plans():
 
 @app.get("/api/plan/{symbol}")
 def plan(symbol: str):
-    """One stock's ticket for every time frame."""
+    """One stock's ticket for every time frame, and the strong signals on file for it."""
+    from . import signals
     sym = _symbol(symbol)
     row = _load(f"plans/{sym[0] if sym[0].isalpha() else '0'}.json").get(sym)
     if row is None:
         raise HTTPException(404, "not found")
-    return row
+    return dict(row, signals=signals.for_symbol(sym), signals_checked=signals.checked(sym))
+
+
+_paper_busy = threading.Lock()
+
+
+@app.get("/api/paper")
+def paper_account():
+    """The forward test: a paper account that follows the tickets. Reading it never waits on another site; when
+    the marks are older than ten minutes one refresh is started in the background, within the outbound budget."""
+    from . import paper
+
+    def refresh():
+        try:
+            with _out.slot() as ok:
+                if ok:
+                    paper.step()
+        finally:
+            _paper_busy.release()
+
+    if paper.load() is not None and paper.stale() and _paper_busy.acquire(blocking=False):
+        threading.Thread(target=refresh, daemon=True).start()
+    return paper.view()
 
 
 @app.get("/api/stock/{symbol}")

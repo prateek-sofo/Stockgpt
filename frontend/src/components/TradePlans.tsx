@@ -167,6 +167,21 @@ export default function TradePlans({ sym, series }: { sym: string; series: Point
           </table>
         </div>
       </section>
+      {data.signals && data.signals.length > 0 && (
+        <section className="card mt-5 p-5">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h2 className="t-head">Strong signals on file</h2>
+            <span className="t-small">Insiders, big holders, analysts and news{data.signals_checked && `, checked ${dayLabel(data.signals_checked.slice(0, 10))}`}</span>
+          </div>
+          <ul className="mt-3 grid gap-x-8 gap-y-2 md:grid-cols-2">
+            {data.signals.map((g, i) => (
+              <li key={i} className="flex gap-2.5 text-[13.5px] leading-snug text-ink-100">
+                <span className={clsx("mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full", g.tone === "good" ? "bg-up" : g.tone === "bad" ? "bg-down" : "bg-amber")} />
+                <span>{g.strong && <span className="mr-1.5 rounded-[4px] bg-ink-100 px-1.5 py-px text-[11px] font-semibold text-ink-950">Strong</span>}{g.text}</span>
+              </li>))}
+          </ul>
+          <p className="t-small mt-3">Reported as facts with their dates. They are not part of the ticket rule, because there is no history of them on file to test.</p>
+        </section>)}
       {sel && <div className="mt-5"><TicketCard row={sel} series={series} /></div>}
       {!sel && <p className="t-small mt-3">No time frame has a ticket for this stock today. The reasons are in each row above.</p>}
     </div>

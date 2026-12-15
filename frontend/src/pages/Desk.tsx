@@ -26,7 +26,7 @@ function StrategyCard({ s, on, pick }: { s: StrategyView; on: boolean; pick: () 
         <span className={clsx("num font-semibold", s.record.avg > 0 ? "text-up" : "text-down")}>{signed(s.record.avg, 1)}</span> a trade on average.
       </div>
       <div className="mt-auto pt-3 text-[12.5px] font-medium text-ink-100">
-        {s.passes ? (n ? `${n} trade${n > 1 ? "s" : ""} today` : "No trade today") : "No trades offered"}
+        {s.passes ? (n ? `${n} trade${n > 1 ? "s" : ""} today` : s.condition && !s.condition.active ? "Waiting for a pullback" : "No trade today") : "No trades offered"}
       </div>
     </button>
   );
@@ -116,6 +116,11 @@ export default function Desk() {
           <p className="t-body mt-1.5 max-w-[92ch]">{s.what}</p>
           <p className="mt-2 max-w-[92ch] text-[13.5px] font-medium text-ink-100">{ruleLine(s)}</p>
         </header>
+        {s.passes && s.condition && (
+          <div className={clsx("border-b border-ink-700 px-5 py-3 text-[13.5px] leading-snug text-ink-100", s.condition.active ? "bg-up/5" : "bg-ink-850")}>
+            <span className="font-semibold">{s.condition.active ? "Open today." : "Waiting for a pullback."}</span> {s.condition.text} The past 5 sessions: {signed(s.condition.now, 1)}.
+            {" "}That has been true on about {Math.round(s.condition.share_of_days * 100)} of every 100 days.
+          </div>)}
         {!s.passes && (
           <div className="flex gap-3 border-b border-ink-700 bg-amber/5 px-5 py-3.5">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber" />
@@ -125,7 +130,7 @@ export default function Desk() {
             </div>
           </div>)}
         {rows.length ? <TicketTable rows={rows} quiet={!s.passes} onOpen={(t) => nav(`/t/${t.ticker}?plan=${s.key}`)} />
-          : <div className="px-5 py-10 text-center text-[14px] text-ink-400">{s.passes ? "The rule found nothing to buy today." : "Nothing to show today."}</div>}
+          : <div className="px-5 py-10 text-center text-[14px] text-ink-400">{s.passes ? (s.condition && !s.condition.active ? "No trades until the market pulls back." : "The rule found nothing to buy today.") : "Nothing to show today."}</div>}
         {rows.length > 0 && (
           <footer className="border-t border-ink-700 px-5 py-3 text-[12.5px] text-ink-400">
             {s.kind === "option"

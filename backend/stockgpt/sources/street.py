@@ -227,6 +227,10 @@ if __name__ == "__main__":
         p = ARTIFACT_DIR / "picks.json"
         hz = json.loads(p.read_text()).get("horizons", {}).values() if p.exists() else []
         syms = list(dict.fromkeys(x["ticker"] for h in hz for k in ("picks", "watch", "avoid") for x in h.get(k, [])))
+        t = ARTIFACT_DIR / "trades.json"                 # and for every stock with a trade ticket today
+        for st in (json.loads(t.read_text()).get("strategies", []) if t.exists() else []):
+            syms += [c["ticker"] for c in st.get("ideas", []) + st.get("watch", [])]
+        syms = list(dict.fromkeys(syms))
         print(f"street: {prefetch(syms)} of {len(syms)} stocks fetched")
     else:
         for s in args:

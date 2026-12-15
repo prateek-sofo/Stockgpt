@@ -58,12 +58,17 @@ class Strategy:
     min_sessions: int = 0         # the contract must have at least this many sessions left when bought
     cycle: str = "weekly"         # which expiry dates exist: weekly, monthly, or leaps (January and June)
     what: str = ""
+    pullback: float | None = None # trade only on days when the average stock fell at least this much over the past 5 sessions
 
 
 DAY = Strategy("day", "Day trade", "today only", 1, "option", "model", (0.25, 0.5, 1.0), (0.3, 0.5),
                1.0, 3, "weekly", "An option that expires this week or next, on the stocks the daily model ranks strongest and weakest. Bought at the open, sold by the close.")
-SWING = Strategy("swing", "Swing", "about 1 week", 5, "option", "rule", (0.5, 1.0, 1.5, 2.0), (0.5, 0.7),
-                 1.0, 8, "weekly", "A call about two weeks from expiry, at the current price, on steady and profitable companies. Held up to 5 sessions.")
+# Swing trades are taken only after a market pullback. Short-term research (Dec 2026) found no stock-picking signal
+# with an edge over 5 to 21 sessions that held in both halves of the record; the one effect that did hold was the
+# rebound of steady, profitable companies after the whole market had fallen about 3% or more in a week.
+SWING = Strategy("swing", "Swing", "about 2 weeks", 10, "option", "rule", (0.5, 1.0, 1.5), (0.5, 0.7),
+                 1.0, 13, "weekly", "A call about three weeks from expiry, at the current price, on steady and profitable companies. "
+                 "Taken only after the market has fallen 3% or more in a week. Held up to 10 sessions.", pullback=-0.03)
 POSITION = Strategy("position", "Position", "1 to 3 months", 63, "option", "rule", (0.5, 1.0, 1.5), (0.5, 0.7),
                     0.97, 66, "monthly", "A call slightly in the money with a little over 3 months to expiry, on steady and profitable companies. Held up to 3 months.")
 LEAPS = Strategy("leaps", "LEAPS", "about 1 year", 252, "option", "rule", (0.5, 1.0, 1.5), (0.5, 0.7),
@@ -293,11 +298,11 @@ def _brief(t: dict) -> dict:
     return {k: t.get(k) for k in ("n", "avg", "win", "median", "p10", "p90", "target_hit", "stop_hit", "held", "years", "up_years")}
 
 
-def choose(res: dict, dates, s: Strategy) -> tuple[tuple[float, float], list[dict]]:
+def choose(res: dict, dates, s: Strategy, min_year: int = 100) -> tuple[tuple[float, float], list[dict]]:
     """Tally every (target, stop) pair; choose among those with both a target and a stop on the first half of the years."""
     table, best, best_v = [], None, -np.inf
     for (tg, st), r in res.items():
-        t = tally(r["net"], r["why"], r["when"], dates)
+        t = tally(r["net"], r["why"], r["when"], dates, min_year)
         if not t.get("n"):
             continue
         table.append(dict(target=None if tg == NONE else tg, stop=None if st == NONE else st, **{k: t[k] for k in (
@@ -310,6 +315,26 @@ def choose(res: dict, dates, s: Strategy) -> tuple[tuple[float, float], list[dic
     for row in table:
         row["chosen"] = (row["target"], row["stop"]) == best
     return best, table
+
+
+def income(strategies: list[dict]) -> list[dict]:
+    """For each strategy that passed: what it takes to average one dollar a week by following every ticket with
+    the same stake. `stake` dollars per trade earn stake x avg per trade and there are `per_week` trades a week, so a
+    dollar a week needs a stake of 1 / (avg x per_week). The money needed is that stake times the number of trades
+    open at once: on an average day, and on the busiest day of the record."""
+    rows = []
+    for s in strategies:
+        r, f = s["record"], s.get("flow")
+        if not s["passes"] or not f or r["avg"] <= 0:
+            continue
+        stake = 1 / (r["avg"] * f["per_week"])
+        rows.append(dict(key=s["key"], label=s["label"], hold=s["hold"], kind=s["kind"], confidence=s["confidence"], modelled=s["modelled"],
+                         stake_per_dollar=stake, capital_avg_per_dollar=stake * f["avg_open"], capital_max_per_dollar=stake * f["max_open"],
+                         trades_per_week=f["per_week"], avg_open=f["avg_open"], max_open=f["max_open"], win=r["win"], avg=r["avg"], p10=r["p10"],
+                         held=r["held"], up_years=r["up_years"], years=r["years"], worst_year=r.get("worst_year"),
+                         worst_year_per_dollar=(r["worst_year_avg"] / r["avg"]) if r.get("worst_year_avg") is not None else None,
+                         condition=(s.get("condition") or {}).get("text")))
+    return rows
 
 
 # --------------------------------------------------------------------------------------------- ticket
@@ -437,12 +462,29 @@ def build(ev: pd.DataFrame, tables: dict, market: dict | None = None, rule_all: 
             side = np.r_[np.ones(len(longs_all)), -np.ones(len(shorts_all))]
         else:
             sel, side = rule_all, 1
+        cond = None
+        if s.pullback is not None:
+            sel = sel[sel["mkt_ret5"] < s.pullback]
+            now = float(today["mkt_ret5"].iloc[0]) if len(today) and pd.notna(today["mkt_ret5"].iloc[0]) else None
+            n_days, all_days = sel.index.get_level_values("date").nunique(), rule_all.index.get_level_values("date").nunique()
+            cond = dict(active=bool(now is not None and now < s.pullback), threshold=s.pullback, now=now, days=n_days, share_of_days=n_days / max(all_days, 1),
+                        text=f"Trades only when the average stock has fallen {abs(s.pullback) * 100:.0f}% or more over the past 5 sessions.")
+        few = 30 if s.pullback is not None else 100           # a conditional strategy has fewer trades in a year
         run = replay(bars, s, sel, combos, side)
-        rule, table = choose(run["res"], run["dates"], s)
+        rule, table = choose(run["res"], run["dates"], s, few)
         res = run["res"][rule]
-        rec = tally(res["net"], res["why"], res["when"], run["dates"])
+        rec = tally(res["net"], res["why"], res["when"], run["dates"], few)
         ok, why_not = gate(rec)
         conf = confidence(rec, ok)
+        flow = None
+        if len(run["dates"]):
+            i0, _ = bars.locate(pd.MultiIndex.from_arrays([run["dates"], run["tickers"]], names=["date", "ticker"]))
+            span = int(i0.max() - i0.min() + 1)
+            diff = np.zeros(span + s.days + 2)
+            np.add.at(diff, i0 - i0.min(), 1)
+            np.add.at(diff, i0 - i0.min() + res["when"].astype(np.int64) + 1, -1)
+            held_now = np.cumsum(diff)[:span]
+            flow = dict(per_week=len(i0) / span * 5, avg_open=float(held_now.mean()), max_open=int(held_now.max()))
         bare = run["res"][(rule[0], NONE)]
         no_stop = _brief(tally(bare["net"], bare["why"], bare["when"], run["dates"]))
         hold = run["res"][(NONE, NONE)]
@@ -458,7 +500,7 @@ def build(ev: pd.DataFrame, tables: dict, market: dict | None = None, rule_all: 
         if s.source == "rule":
             every = max(1, s.days // 12)
             ds = day_all.unique().sort_values()[::every]
-            pool = ev[ev["liquid"] & ev["grp"].notna() & day_all.isin(ds)]
+            pool = ev[ev["liquid"] & ev["grp"].notna() & day_all.isin(ds) & ((ev["mkt_ret5"] < s.pullback) if s.pullback is not None else True)]
             g_run = replay(bars, s, pool, [rule])
             g_res, g_grp = g_run["res"][rule], pool["grp"].values[g_run["keep"]]
             for g in sorted(set(g_grp.astype(int))):
@@ -477,7 +519,7 @@ def build(ev: pd.DataFrame, tables: dict, market: dict | None = None, rule_all: 
             S_ = shorts_all[shorts_all.index.get_level_values("date") == scan]
             cand = [(t, r, 1, sides["calls"]) for (_, t), r in L.iterrows()] + [(t, r, -1, sides["puts"]) for (_, t), r in S_.iterrows()]
         else:
-            cand = [(t, r, 1, rec) for (_, t), r in rule_today.iterrows()]
+            cand = [(t, r, 1, rec) for (_, t), r in rule_today.iterrows()] if cond is None or cond["active"] else []
         cards = [c for c in (card(*x) for x in cand) if c]
         chosen = {c["ticker"]: c for c in cards}
 
@@ -496,6 +538,10 @@ def build(ev: pd.DataFrame, tables: dict, market: dict | None = None, rule_all: 
                 g = groups.get(p["group"])
                 if not p["liquid"]:
                     row.update(status="none", action="No trade", ticket=None, record=None, reason="Too thinly traded: the test covers only stocks that trade in size.")
+                elif cond is not None and not cond["active"]:
+                    row.update(status="none", action="No trade", ticket=None, record=None,
+                               reason=(f"Waiting for a market pullback. {cond['text']} The past 5 sessions: "
+                                       f"{(cond['now'] or 0) * 100:+.1f}%."))
                 elif g and g["passes"] and ok:
                     tk = card(t, rows_today[t], 1, g)
                     row.update(status="watch" if tk else "none", action=tk["action"] if tk else "No trade", ticket=tk, record=_brief(g),
@@ -516,13 +562,14 @@ def build(ev: pd.DataFrame, tables: dict, market: dict | None = None, rule_all: 
         out["strategies"].append(dict(
             key=s.key, label=s.label, hold=s.hold, days=s.days, kind=s.kind, what=s.what, modelled=s.kind == "option",
             rule=dict(target=rule[0], stop=rule[1], unit="of the price paid" if s.kind == "option" else "normal moves of the stock over the hold"),
-            passes=ok, confidence=conf, why_not=why_not, record=rec, no_stop=no_stop, no_exit=no_exit, sides=sides,
+            passes=ok, confidence=conf, why_not=why_not, condition=cond, flow=flow, record=rec, no_stop=no_stop, no_exit=no_exit, sides=sides,
             groups=[dict(group=g, name=picks.GROUPS[g], **v) for g, v in groups.items()], tested=table,
             since=str(run["dates"].min().date()) if len(run["dates"]) else None, through=str(run["dates"].max().date()) if len(run["dates"]) else None,
             ideas=cards if ok else [], watch=[] if ok else cards, recent=_recent(run, rule) if len(run["dates"]) else []))
         log(f"trades: {s.label}: target {rule[0]}, stop {rule[1]}, {rec.get('n', 0):,} trades, avg {rec.get('avg', 0) * 100:+.1f}%, "
             f"made money {rec.get('win', 0) * 100:.0f}%, {'passes' if ok else 'fails'}")
 
+    out["income"] = income(out["strategies"])
     out = _clean(out)
     ARTIFACT_DIR.mkdir(parents=True, exist_ok=True)
     (ARTIFACT_DIR / "trades.json").write_text(json.dumps(out, separators=(",", ":")))

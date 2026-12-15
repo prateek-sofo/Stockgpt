@@ -1,5 +1,5 @@
 import clsx from "clsx";
-import { Activity, BarChart3, Calculator, CalendarCheck, ChevronDown, ClipboardList, Database, Globe2, Grid3x3, LineChart, List, Menu, Moon, Search, ShieldCheck, Sun, Sunrise, Telescope, GraduationCap } from "lucide-react";
+import { Activity, BarChart3, Calculator, CalendarCheck, ChevronDown, ClipboardList, Database, FlaskConical, Wallet, Globe2, Grid3x3, LineChart, List, Menu, Moon, Search, ShieldCheck, Sun, Sunrise, Telescope, GraduationCap } from "lucide-react";
 import { useEffect, useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { STATIC, useApi } from "../lib/api";
@@ -11,6 +11,8 @@ type Item = { to: string; label: string; icon: typeof Activity };
 const MAIN: Item[] = [
   { to: "/", label: "Trade desk", icon: ClipboardList },
   { to: "/ideas", label: "All ideas", icon: Grid3x3 },
+  { to: "/fund", label: "Live test", icon: FlaskConical },
+  { to: "/income", label: "Income plan", icon: Wallet },
   { to: "/track", label: "Track record", icon: ShieldCheck },
   { to: "/market", label: "Market mood", icon: Globe2 },
   { to: "/news", label: "News", icon: Activity },
