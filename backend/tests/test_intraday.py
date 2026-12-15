@@ -142,10 +142,50 @@ def test_wrong_company_raises_no_alert_and_is_counted(loop):
 
 def test_alerts_waiting_for_a_mark_are_not_dropped(loop):
     loop([])
-    rows = [dict(id=str(i), done=i != 1) for i in range(intraday.ALERTS_KEPT + 3)]
+    rows = [dict(stored(str(i), "Wire", "2026-12-01T15:00:00Z", "2026-12-01T15:01:00Z", 0.01), done=i != 1) for i in range(intraday.ALERTS_KEPT + 3)]
     intraday._save(rows, intraday._state())
     kept = [a["id"] for a in intraday._alerts()]
     assert kept[:2] == ["1", "3"] and len(kept) == intraday.ALERTS_KEPT + 1
+
+
+def finished(i, seen_at, ret):
+    return stored(f"w{i}", "Wire", seen_at, seen_at, ret, done=True, checked=True, entry=dict(kind="live", time=seen_at, price=100.0, spy=500.0))
+
+
+def test_finished_results_stay_in_the_scorecard(loop, monkeypatch):
+    loop([])
+    monkeypatch.setattr(intraday, "ALERTS_KEPT", 10)
+    rows = [finished(i, "2026-12-01T15:00:00Z", (i % 7 - 2) / 100) for i in range(40)]
+    want = intraday.scorecard(rows)
+    intraday._save(rows, intraday._state())
+    assert len(intraday._alerts()) == 10 and len((intraday.DIR / "results.jsonl").read_text().splitlines()) == 30
+
+    def same():
+        got = intraday.scorecard()
+        assert got["rows"][0] == pytest.approx(want["rows"][0]) and {**got, "rows": 0} == {**want, "rows": 0}
+    same()
+    same()                                                              # counted once, however often it is read
+    (intraday.DIR / "totals.json").unlink()
+    same()                                                              # and the same when counted afresh
+
+
+def test_a_crash_while_storing_results_counts_none_twice(loop, monkeypatch):
+    loop([])
+    monkeypatch.setattr(intraday, "ALERTS_KEPT", 2)
+    rows = [finished(i, "2026-12-01T15:00:00Z", 0.01) for i in range(6)]
+    intraday._archive(rows[:3])
+    with (intraday.DIR / "results.jsonl").open("a") as f:
+        f.write(json.dumps(rows[3])[:40])                               # stopped in the middle of the fourth
+    intraday._save(rows, intraday._state())                             # alerts.json still held all six
+    assert intraday.scorecard()["alerts"] == 6
+
+
+def test_alerts_young_enough_to_have_copies_are_kept(loop, monkeypatch):
+    loop([])
+    monkeypatch.setattr(intraday, "ALERTS_KEPT", 1)
+    intraday._save([finished(1, "2026-12-01T15:00:00Z", 0.01), finished(2, "2026-12-14T15:00:00Z", 0.01), finished(3, "2026-12-15T15:00:00Z", 0.01)],
+                   intraday._state())
+    assert [a["id"] for a in intraday._alerts()] == ["w2", "w3"]
 
 
 def test_ticker_used_as_an_acronym_raises_no_alert(loop):

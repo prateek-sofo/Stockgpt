@@ -30,6 +30,10 @@ last print is often the 16:00 close from before the news. Until Dec 15, 2026 ale
 credited the rules with the overnight gap. Those alerts keep their records too, and the rules' averages leave them out.
 The same goes for results from that time saved without the S&P 500's move taken off (see `unadjusted`).
 
+alerts.json holds the recent alerts. A finished one that leaves it goes to results.jsonl, whole, and its numbers are added
+to totals.json, so the scorecard covers every alert ever raised. totals.json is rebuilt from results.jsonl when it is
+missing: delete it after changing what counts.
+
     python -m stockgpt.intraday once        # one cycle
     python -m stockgpt.intraday loop        # every two minutes until stopped
 """
@@ -60,7 +64,7 @@ COST_BP = 10.0                                         # round trip, for a trade
 MAX_AGE_MIN = 60                                       # older than this at first sight is not news; also the longest timed mark
 SOFO_WINDOW = pd.Timedelta(hours=2)                    # re-read every cycle; longer than MAX_AGE_MIN, so no fresh article falls out of it
 SEEN_KEPT = 20000                                      # has to stay well above what one read of SOFO_WINDOW can return (5,000)
-ALERTS_KEPT = 3000                                     # the newest, besides those still waiting for a mark
+ALERTS_KEPT = 3000                                     # in alerts.json, besides those waiting for a mark or young enough to have copies
 STORY_DAYS = 3                                         # a copy of a story seen this long after its first alert is still a copy
 CLOCK_SKEW_MIN = 5                                     # dated further ahead than this, the publication time cannot be trusted
 SEC_DAY = CustomBusinessDay(calendar=USFederalHolidayCalendar())
@@ -97,10 +101,65 @@ def _alerts() -> list[dict]:
 def _save(alerts: list[dict], state: dict) -> None:
     DIR.mkdir(parents=True, exist_ok=True)
     state["seen"] = state["seen"][-SEEN_KEPT:]
-    # an alert waits up to five days for its last mark: dropping it earlier would leave quick results over-counted
-    old = [a for a in alerts[:-ALERTS_KEPT] if not a.get("done")]
-    (DIR / "alerts.json").write_text(json.dumps(old + alerts[-ALERTS_KEPT:], separators=(",", ":")))
-    (DIR / "state.json").write_text(json.dumps(state))
+    # an alert waits up to five days for its last mark, and is what later copies of its story are compared with
+    old, gone = [], []
+    for a in alerts[:-ALERTS_KEPT]:
+        (gone if a.get("done") and _now() - pd.Timestamp(a["seen_at"]) >= pd.Timedelta(days=STORY_DAYS) else old).append(a)
+    if gone:
+        _archive(gone)                                 # before alerts.json is written: a crash in between loses nothing
+    _write(DIR / "alerts.json", json.dumps(old + alerts[-ALERTS_KEPT:], separators=(",", ":")))
+    _write(DIR / "state.json", json.dumps(state))
+
+
+def _write(path, text: str) -> None:
+    """Replace a file in one step, so that a stop halfway never leaves half a file."""
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text)
+    os.replace(tmp, path)
+
+
+def _archive(gone: list[dict]) -> None:
+    """Append finished alerts to results.jsonl, once each: after a crash before alerts.json was written they come again,
+    and are then among the last lines of the file."""
+    p = DIR / "results.jsonl"
+    last = set()
+    if p.exists():
+        with p.open("rb") as f:
+            f.seek(max(0, p.stat().st_size - 20_000_000))
+            lines = f.read().split(b"\n")
+        for line in lines:
+            try:
+                last.add(json.loads(line)["id"])
+            except (ValueError, KeyError):             # the first line may be cut, and the last after a crash
+                continue
+    new = [json.dumps(a, separators=(",", ":")) + "\n" for a in gone if a["id"] not in last]
+    with p.open("a") as f:
+        if p.stat().st_size and lines[-1]:             # a line cut short by a crash must not swallow the next one
+            f.write("\n")
+        f.writelines(new)
+
+
+def _archived() -> dict:
+    """The tally of results.jsonl. totals.json remembers how far it has counted, so a cycle reads only what is new."""
+    p, t = DIR / "results.jsonl", DIR / "totals.json"
+    if not p.exists():
+        return _tally([])
+    tot = json.loads(t.read_text()) if t.exists() else {"bytes": 0, "tally": _tally([])}
+    size = p.stat().st_size
+    if tot["bytes"] > size:                            # another file than the one counted
+        tot = {"bytes": 0, "tally": _tally([])}
+    if tot["bytes"] < size:
+        rows = []
+        with p.open("rb") as f:
+            f.seek(tot["bytes"])
+            for line in f:
+                try:
+                    rows.append(json.loads(line))
+                except ValueError:
+                    continue
+            tot = {"bytes": f.tell(), "tally": _add(tot["tally"], _tally(rows))}
+        _write(t, json.dumps(tot))
+    return tot["tally"]
 
 
 def public_at(source: str, published_at: str) -> pd.Timestamp:
@@ -445,33 +504,71 @@ def mark() -> int:
     return n
 
 
+def _tally(alerts: list[dict]) -> dict:
+    """The sums the scorecard is made of. Two tallies add up (see `_add`), so finished alerts need not be read again."""
+    out = dict(rules={}, lags={}, alerts=0, since=None, stale=0, mismatch=0, no_entry=0, no_market=0)
+    for a in alerts:
+        if why := left_out(a):
+            out[why] += 1
+            continue
+        out["alerts"] += 1
+        out["since"] = min(out["since"] or a["seen_at"], a["seen_at"])
+        if a.get("lag_s") is not None:
+            out["lags"][str(a["lag_s"])] = out["lags"].get(str(a["lag_s"]), 0) + 1
+        out["no_entry"] += no_entry(a)
+        if not entry(a):
+            continue
+        out["no_market"] += any(unadjusted(a, k) for k in a["marks"])
+        for rule, side in a["rules"].items():
+            for k, m in a["marks"].items():
+                if not unadjusted(a, k):
+                    x = side * m["rel"]
+                    n, total, squares, wins = out["rules"].get(f"{rule} {k}", (0, 0.0, 0.0, 0))
+                    out["rules"][f"{rule} {k}"] = [n + 1, total + x, squares + x * x, wins + (x > 0)]
+    return out
+
+
+def _add(a: dict, b: dict) -> dict:
+    out = {k: a[k] + b[k] for k in ("alerts", "stale", "mismatch", "no_entry", "no_market")}
+    out["since"] = min((x["since"] for x in (a, b) if x["since"]), default=None)
+    out["lags"] = {k: a["lags"].get(k, 0) + b["lags"].get(k, 0) for k in a["lags"] | b["lags"]}
+    zero = [0, 0.0, 0.0, 0]
+    out["rules"] = {k: [x + y for x, y in zip(a["rules"].get(k, zero), b["rules"].get(k, zero))] for k in a["rules"] | b["rules"]}
+    return out
+
+
+def _median(counts: dict[str, int]) -> float | None:
+    total, below, mid = sum(counts.values()), 0, []
+    for lag in sorted(counts, key=int):
+        before, below = below, below + counts[lag]
+        mid += [int(lag)] * sum(before <= i < below for i in {(total - 1) // 2, total // 2})
+    return sum(mid) / len(mid) if mid else None
+
+
 def scorecard(alerts: list[dict] | None = None) -> dict:
-    """Each rule's average over the alerts that were news when seen. `left_out` counts the stored ones that were not;
-    `no_entry` the ones that were, but are marked from a price older than the news; `no_market` the ones with a result
-    that was never compared with the market. Those count as alerts, not as results."""
-    stored = alerts if alerts is not None else _alerts()
-    out = [left_out(a) for a in stored]
-    alerts = [a for a, why in zip(stored, out) if why is None]
-    priced = [a for a in alerts if entry(a)]
+    """Each rule's average over the alerts that were news when seen: every alert ever raised, or the ones given.
+    `left_out` counts the stored ones that were not; `no_entry` the ones that were, but are marked from a price older
+    than the news; `no_market` the ones with a result that was never compared with the market. Those count as alerts,
+    not as results."""
+    t = _tally(alerts) if alerts is not None else _add(_archived(), _tally(_alerts()))
     rows = []
     for rule in ("first_move", "tone", "model"):
         for k in ("m30", "m60", "close"):
-            xs = [a["rules"][rule] * a["marks"][k]["rel"] for a in priced if rule in a["rules"] and k in a["marks"] and not unadjusted(a, k)]
-            if xs:
-                s = pd.Series(xs)
-                rows.append(dict(rule=rule, horizon=k, n=len(xs), mean_bp=float(s.mean() * 1e4), net_bp=float(s.mean() * 1e4 - COST_BP),
-                                 win=float((s > 0).mean()), t=float(s.mean() / s.std() * len(s) ** 0.5) if len(s) > 2 and s.std() > 0 else None))
-    lag = pd.Series([a["lag_s"] for a in alerts if a.get("lag_s") is not None])
-    return dict(rows=rows, alerts=len(alerts), median_lag_s=float(lag.median()) if len(lag) else None,
-                since=min((a["seen_at"] for a in alerts), default=None),
-                left_out=dict(stale=out.count("stale"), mismatch=out.count("mismatch")), no_entry=sum(map(no_entry, alerts)),
-                no_market=sum(any(unadjusted(a, k) for k in a["marks"]) for a in priced))
+            if f"{rule} {k}" not in t["rules"]:
+                continue
+            n, total, squares, wins = t["rules"][f"{rule} {k}"]
+            mean = total / n
+            sd = (max(squares - n * mean * mean, 0.0) / (n - 1)) ** 0.5 if n > 2 else 0.0
+            rows.append(dict(rule=rule, horizon=k, n=n, mean_bp=mean * 1e4, net_bp=mean * 1e4 - COST_BP, win=wins / n,
+                             t=mean / sd * n ** 0.5 if sd > 1e-9 else None))
+    return dict(rows=rows, alerts=t["alerts"], median_lag_s=_median(t["lags"]), since=t["since"],
+                left_out=dict(stale=t["stale"], mismatch=t["mismatch"]), no_entry=t["no_entry"], no_market=t["no_market"])
 
 
 def publish() -> dict:
     alerts, state = _alerts(), _state()
     out = dict(generated_at=_now().isoformat(), started=state.get("started"), connected=dict(sofo=bool(os.environ.get("SOFO_WORLD_URL")), sec=True),
-               interval_s=int(os.environ.get("STOCKGPT_INTRADAY_SECONDS", "120")), scorecard=scorecard(alerts), max_age_min=MAX_AGE_MIN,
+               interval_s=int(os.environ.get("STOCKGPT_INTRADAY_SECONDS", "120")), scorecard=scorecard(), max_age_min=MAX_AGE_MIN,
                skipped={"stale": 0, "mismatch": 0, "repeat": 0, **state.get("skipped", {})},
                alerts=[{**a, "entry": entry(a), "left_out": why_not_counted(a)} for a in alerts[-200:][::-1]],
                study=json.loads((ARTIFACT_DIR / "event_study.json").read_text()) if (ARTIFACT_DIR / "event_study.json").exists() else None)
