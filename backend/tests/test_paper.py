@@ -4,7 +4,7 @@ from datetime import date, datetime, timezone
 
 import pytest
 
-from stockgpt import paper, signals
+from stockgpt import desk, paper, signals
 
 
 def _ticket(strategy, ticker, instrument, buy, tgt, stp, exit_by, **k):
@@ -102,3 +102,88 @@ def test_signals_from_stored_files(acct):
     assert "Famous Fund (a well known investor)" in text and "22% above" in text and "reports earnings on 2026-12-18, 3 days away" in text
     assert "regulator" in text and "Routine" not in text and got[0]["strong"]
     assert signals.for_symbol("NOPE") == [] and signals.checked("AAA").startswith("2026-12-15")
+
+
+def test_ai_desk_can_only_lower_risk_and_is_scored_against_the_rules(acct, monkeypatch):
+    monkeypatch.setattr(desk, "enabled", lambda: True)
+    px = {"AAA": 100.0, "BBB": 50.0, "CCC": 600.0, "SPY": 500.0}
+    opt = {"AAA": dict(bid=4.9, ask=5.1, last=5.0), "CCC": dict(bid=39.0, ask=41.0, last=40.0)}
+    quotes = lambda syms: {s: dict(price=px[s]) for s in syms if s in px}
+    oq = lambda sym, exp, strike, right: opt.get(sym)
+    seen = []
+
+    def first(brief):                                     # the first meeting passes on one new ticket
+        seen.append(brief)
+        return dict(model="fake", reports={"risk": dict(view="AAA is in two strategies.", points=[], proposals=[])}, errors={}, cost_usd=0.05,
+                    decision=dict(summary="Pass on the AAA call.", week="No week yet.", rejected=[], actions=[
+                        dict(action="skip_ticket", position_id=None, ticker="AAA", strategy="swing", new_stop=None, reason="AAA is already held as shares.", confidence="medium"),
+                        dict(action="skip_ticket", position_id=None, ticker="NOPE", strategy="swing", new_stop=None, reason="x", confidence="low")]))
+    a = paper.step(_desk(), quotes, oq, _at(15), meet=first)
+    assert {(p["strategy"], p["ticker"]) for p in a["positions"]} == {("shares", "AAA"), ("shares", "BBB")}
+    assert [t["ticker"] for t in seen[0]["new_tickets"]] == ["AAA", "BBB", "AAA", "CCC"] and seen[0]["positions"] == []
+    assert len(a["desk"]["actions"]) == 1 and len(a["desk"]["refused"]) == 1               # a ticket that does not exist is refused
+    skip = a["shadow"][0]
+    assert skip["kind"] == "skip" and skip["qty"] == 3 and skip["desk_price"] == 5.1
+
+    ids = {p["ticker"]: p["id"] for p in a["positions"]}
+
+    def second(brief):                                    # later: close one, raise a stop, and try two things that are not allowed
+        act = lambda **k: dict(dict(position_id=None, strategy=None, new_stop=None, reason="r", confidence="high"), **k)
+        return dict(model="fake", reports={}, errors={}, cost_usd=0.05, decision=dict(summary="s", week="w", rejected=[], actions=[
+            act(action="close", position_id=ids["BBB"], ticker="BBB"),
+            act(action="tighten_stop", position_id=ids["AAA"], ticker="AAA", new_stop=90.0),
+            act(action="tighten_stop", position_id=ids["AAA"], ticker="AAA", new_stop=20.0),      # lowering a stop
+            act(action="buy", ticker="ZZZ")]))
+    opt["AAA"] = dict(bid=2.0, ask=2.2, last=2.1)
+    a = paper.step(_desk(), quotes, oq, _at(15, 16), meet=second)            # 16:00 UTC on a Tuesday: the market is open
+    assert [p["ticker"] for p in a["positions"]] == ["AAA"] and a["positions"][0]["stop"] == 90.0 and a["positions"][0]["rule_stop"] == pytest.approx(60)
+    assert a["closed"][0]["ticker"] == "BBB" and "AI desk" in a["closed"][0]["reason"]
+    assert len(a["desk"]["actions"]) == 2 and len(a["desk"]["refused"]) == 2
+
+    px["AAA"], px["BBB"] = 85.0, 40.0                                        # AAA falls through the raised stop, BBB keeps falling
+    a = paper.step(_desk(), quotes, oq, _at(15, 17), meet=lambda b: dict(model="fake", reports={}, errors={"pm": "x"}, decision=None, cost_usd=0))
+    assert not a["positions"] and "raised" in a["closed"][0]["reason"]
+    score = paper.view()["desk_score"]
+    kinds = {r["kind"]: r for r in score["rows"]}
+    assert kinds["close"]["effect"] == pytest.approx((50.0 - 40.0) * 200)     # selling BBB at 50 instead of holding to 40 saved $2,000
+    assert kinds["skip"]["effect"] == pytest.approx((5.1 - 2.1) * 3 * 100)    # the skipped call is marked at its midpoint, 2.10
+    assert kinds["stop"]["effect"] == 0 and score["decisions"] == 3 and score["spent_usd"] == pytest.approx(0.10)
+
+
+def test_desk_meeting_calls_four_specialists_then_the_manager():
+    calls = []
+
+    class Usage:
+        input_tokens, output_tokens, cache_creation_input_tokens, cache_read_input_tokens = 1000, 500, 0, 0
+
+    class Resp:
+        def __init__(self, parsed, stop="end_turn"):
+            self.parsed_output, self.stop_reason, self.usage = parsed, stop, Usage()
+
+    class Messages:
+        def parse(self, **k):
+            calls.append(k)
+            if k["output_format"] is desk.Report:
+                if "risk manager" in k["system"]:
+                    return Resp(None, "refusal")
+                return Resp(desk.Report(view="Nothing to do.", points=[], proposals=[]))
+            return Resp(desk.Decision(summary="No action.", week="Flat.", actions=[], rejected=[]))
+
+    client = type("C", (), {"beta": type("B", (), {"messages": Messages()})()})()
+    m = desk.meet(dict(positions=[]), client=client)
+    assert len(calls) == 5 and all(c["model"] == desk.MODEL and c["fallbacks"] == "default" for c in calls)
+    assert set(m["reports"]) == {"quant", "analyst", "trader"} and m["errors"] == {"risk": "the model declined"}
+    assert m["decision"]["summary"] == "No action." and "## quant" in calls[-1]["messages"][0]["content"]
+    assert m["cost_usd"] == pytest.approx(5 * (1000 * 4 + 500 * 20) / 1e6)
+
+
+def test_desk_meets_only_when_due(monkeypatch):
+    monkeypatch.setattr(desk, "enabled", lambda: True)
+    open_ = datetime(2026, 12, 15, 16, tzinfo=timezone.utc)      # Tuesday 11:00 in New York
+    shut = datetime(2026, 12, 15, 8, tzinfo=timezone.utc)
+    acct = dict(positions=[1], meetings=[])
+    assert desk.due(acct, shut, fresh=True) and not desk.due(acct, shut, fresh=False) and desk.due(acct, open_, fresh=False)
+    acct["meetings"] = [dict(time=datetime(2026, 12, 15, 15, 30, tzinfo=timezone.utc).isoformat())]
+    assert not desk.due(acct, open_, fresh=False)                 # met half an hour ago
+    monkeypatch.setattr(desk, "enabled", lambda: False)
+    assert not desk.due(acct, open_, fresh=True)

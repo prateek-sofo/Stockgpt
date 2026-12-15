@@ -4,7 +4,7 @@ import { Area, AreaChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "rec
 import { dayLabel, money, signed, whole } from "../components/Ticket";
 import { chartTooltip, ErrorBox, Loading } from "../components/ui";
 import { STATIC, useLive } from "../lib/api";
-import type { PaperAccount, PaperNote } from "../lib/types";
+import type { DeskMeeting, PaperAccount, PaperNote } from "../lib/types";
 
 /** The forward test: pretend money that follows the tickets from the day it started, marked against live
  *  prices, with every decision of the desk written down. Nothing on this page is a backtest. */
@@ -30,6 +30,50 @@ function Note({ n }: { n: PaperNote }) {
       <span className={clsx("mt-[6px] h-1.5 w-1.5 shrink-0 rounded-full", n.level === "warn" ? "bg-amber" : n.level === "good" ? "bg-up" : "bg-ink-600")} />
       <span>{n.text}</span>
     </li>
+  );
+}
+
+const ACT: Record<string, string> = { close: "Sold early", tighten_stop: "Raised the stop on", skip_ticket: "Passed on" };
+const KIND: Record<string, string> = { close: "Sold early", stop: "Raised stop was hit", skip: "Passed on" };
+
+/** The AI team's last meeting: what the portfolio manager decided, then each specialist's view. */
+function Meeting({ m }: { m: DeskMeeting }) {
+  const roles = ["risk", "trader", "analyst", "quant"].filter((r) => m.reports[r]);
+  const failed = Object.entries(m.errors);
+  return (
+    <section className="card mt-5 p-5">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 className="t-head">The AI desk's last meeting</h2>
+        <span className="t-small">{when(m.time)}{m.model && ` · ${m.model}`}{m.cost_usd != null && ` · cost $${m.cost_usd.toFixed(2)}`}</span>
+      </div>
+      {m.summary ? (
+        <div className="mt-3 rounded-[6px] bg-ink-850 p-4">
+          <div className="text-[13px] font-semibold text-ink-100">Portfolio manager's decision</div>
+          <p className="mt-1 text-[14px] leading-snug text-ink-100">{m.summary}</p>
+          {m.week && <p className="mt-1.5 text-[13px] leading-snug text-ink-200">{m.week}</p>}
+          {m.actions.length > 0 ? (
+            <ul className="mt-3 space-y-1.5">
+              {m.actions.map((x, i) => (
+                <li key={i} className="flex gap-2.5 text-[13px] leading-snug text-ink-100"><span className="mt-[6px] h-1.5 w-1.5 shrink-0 rounded-full bg-amber" />
+                  <span><span className="font-semibold">{ACT[x.action] ?? x.action} {x.contract ?? x.ticker}{x.action === "tighten_stop" && x.new_stop ? ` to ${money(x.new_stop)}` : ""}.</span> {x.reason}</span></li>))}
+            </ul>) : <p className="mt-2 text-[13px] text-ink-400">No action taken. Every position stays on its ticket's own exits.</p>}
+          {m.rejected.length > 0 && (
+            <ul className="mt-3 space-y-1 border-t border-ink-700 pt-3">
+              {m.rejected.map((x, i) => <li key={i} className="text-[12.5px] leading-snug text-ink-400">Turned down ({ROLE_NAME[x.proposed_by] ?? x.proposed_by}, {x.ticker}): {x.why_not}</li>)}
+            </ul>)}
+          {m.refused.length > 0 && <p className="mt-2 text-[12.5px] text-ink-400">{m.refused.length} requested action{m.refused.length > 1 ? "s were" : " was"} outside what the desk is allowed to do and {m.refused.length > 1 ? "were" : "was"} not carried out.</p>}
+        </div>) : <p className="mt-3 text-[13px] text-ink-400">The meeting did not reach a decision, so nothing was changed.</p>}
+      <div className="mt-4 grid gap-x-8 gap-y-4 md:grid-cols-2">
+        {roles.map((r) => (
+          <div key={r}>
+            <div className="text-[13px] font-semibold text-ink-100">{ROLE_NAME[r]}</div>
+            <p className="mt-1 text-[13px] leading-snug text-ink-200">{m.reports[r].view}</p>
+            <ul className="mt-1.5 space-y-1.5">{m.reports[r].points.map((n, i) => <Note key={i} n={n} />)}</ul>
+          </div>))}
+      </div>
+      {failed.length > 0 && <p className="t-small mt-3">Did not report: {failed.map(([r, e]) => `${ROLE_NAME[r] ?? r} (${e})`).join(", ")}.</p>}
+      <p className="t-small mt-3">Written by AI models reading only the facts on this site. They can sell early, raise a stop or pass on a ticket. They cannot buy anything else, add to a position or lower a stop.</p>
+    </section>
   );
 }
 
@@ -66,14 +110,47 @@ export default function Fund() {
         <Tile label="Finished trades" value={String(a.closed_n)} sub={a.closed_n ? `${a.wins} made money · ${dollars(a.realised)} banked` : "none yet"} />
       </div>
 
+      {a.desk ? <Meeting m={a.desk} /> : (
+        <section className="card mt-5 p-5">
+          <h2 className="t-head">The AI desk</h2>
+          <p className="t-body mt-1 max-w-[92ch] text-ink-400">{a.desk_on
+            ? "Five AI agents (quant, analyst, trader, risk manager, portfolio manager) meet at each scan and about once an hour while the market is open. Their first meeting has not happened yet."
+            : "Five AI agents (quant, analyst, trader, risk manager, portfolio manager) are built to review this account, but this server has no AI key, so the account is running on its fixed rules alone."}</p>
+        </section>)}
+
+      {a.desk_score && a.desk_score.decisions > 0 && (
+        <section className="card mt-5 overflow-hidden">
+          <header className="flex flex-wrap items-baseline justify-between gap-2 border-b border-ink-700 px-5 py-3">
+            <h2 className="t-head">The AI desk against the plain rules</h2>
+            <span className="text-[13px] text-ink-200">{a.desk_score.decisions} decision{a.desk_score.decisions > 1 ? "s" : ""}, {a.desk_score.helped} ahead of the rule ·
+              {" "}<span className={clsx("num font-semibold", a.desk_score.effect > 0 ? "text-up" : a.desk_score.effect < 0 ? "text-down" : "")}>{dollars(a.desk_score.effect)}</span> so far · AI cost ${a.desk_score.spent_usd.toFixed(2)}</span>
+          </header>
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[820px] border-collapse text-left">
+              <thead><tr className="border-b border-ink-700 [&>th]:px-4 [&>th]:py-2"><th>Decision</th><th className="text-right">Desk's price</th><th className="text-right">Rule's price</th><th>Rule's exit</th><th className="text-right">Difference</th></tr></thead>
+              <tbody>
+                {a.desk_score.rows.map((r, i) => (
+                  <tr key={i} className="border-b border-ink-700 last:border-0 [&>td]:px-4 [&>td]:py-2 [&>td]:align-top">
+                    <td className="text-[13px] text-ink-100">{KIND[r.kind]}: {r.contract}<div className="t-small max-w-[520px]">{dayLabel(r.when.slice(0, 10), false)} · {r.reason}</div></td>
+                    <td className="num text-right text-[13px]">{money(r.desk_price)}</td>
+                    <td className="num text-right text-[13px]">{money(r.rule_price)}</td>
+                    <td className="text-[13px]">{r.settled ? r.rule_exit : "still open"}</td>
+                    <td className={clsx("num text-right text-[13px] font-semibold", r.effect > 0 ? "text-up" : r.effect < 0 ? "text-down" : "")}>{dollars(r.effect)}</td>
+                  </tr>))}
+              </tbody>
+            </table>
+          </div>
+          <footer className="border-t border-ink-700 px-5 py-3 text-[12.5px] leading-snug text-ink-400">Each position the AI desk sold or skipped is still followed on paper to the exit its rule would have taken. A positive difference means the desk's decision left the account better off than the rule.</footer>
+        </section>)}
+
       <div className="mt-5 grid grid-cols-1 gap-5 xl:grid-cols-[1.2fr_1fr]">
         <section className="card p-5">
-          <h2 className="t-head">What the desk sees now</h2>
-          <p className="t-small mt-0.5">Five roles watch the account. Each is a fixed set of rules today, the same rules that were tested. A role acts only where a tested rule tells it to.</p>
+          <h2 className="t-head">Rule checks</h2>
+          <p className="t-small mt-0.5">Fixed checks that run every time prices are refreshed, with no AI involved. These are the same rules that were tested.</p>
           <div className="mt-4 space-y-4">
             {ROLE_ORDER.filter((r) => a.notes.some((n) => n.role === r)).map((r) => (
               <div key={r}>
-                <div className="text-[13px] font-semibold text-ink-100" title={a.roles[r]}>{ROLE_NAME[r]}</div>
+                <div className="text-[13px] font-semibold text-ink-100" title={a.roles[r]}>{ROLE_NAME[r]}'s checks</div>
                 <ul className="mt-1.5 space-y-1.5">{a.notes.filter((n) => n.role === r).map((n, i) => <Note key={i} n={n} />)}</ul>
               </div>))}
           </div>
@@ -183,8 +260,8 @@ export default function Fund() {
             {a.events.map((e, i) => (
               <li key={i} className="px-5 py-2.5">
                 <div className="flex items-center gap-2 text-[12px] text-ink-400">
-                  <span className={clsx("rounded-[4px] px-1.5 py-px font-medium", e.kind === "buy" ? "bg-up/10 text-up" : e.kind === "sell" ? "bg-ink-850 text-ink-100" : "bg-amber/10 text-amber")}>{e.kind === "skip" ? "skipped" : e.kind === "buy" ? "bought" : "sold"}</span>
-                  <span>{ROLE_NAME[e.role] ?? e.role}</span><span className="num ml-auto">{when(e.time)}</span>
+                  <span className={clsx("rounded-[4px] px-1.5 py-px font-medium", e.kind === "buy" ? "bg-up/10 text-up" : e.kind === "sell" ? "bg-ink-850 text-ink-100" : "bg-amber/10 text-amber")}>{e.kind === "skip" ? "skipped" : e.kind === "buy" ? "bought" : e.kind === "adjust" ? "adjusted" : "sold"}</span>
+                  <span>{ROLE_NAME[e.role] ?? e.role}{e.ai && " (AI)"}</span><span className="num ml-auto">{when(e.time)}</span>
                 </div>
                 <div className="mt-1 text-[13px] leading-snug text-ink-200">{e.text}</div>
               </li>))}

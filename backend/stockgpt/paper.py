@@ -10,6 +10,11 @@ The monitor is a fixed set of rules, the same ones that were tested. It cuts a l
 reached and takes a gain when the target is reached. It does not add risk to catch up with a weekly
 target: no test supports that, and it says so in its notes.
 
+On top of the rules sits the AI desk (desk.py): five Claude agents that meet at each scan and through the
+trading day. They can only lower risk (close early, raise a stop, pass on a ticket). Whatever they close or
+skip is still followed on paper to the rule's own exit ("shadow"), so the account shows what their judgment
+added or cost against the rules alone. With no API key the account runs on the rules only.
+
 Money is split between the ways of trading by PLAN. Each strategy holds at most SLOTS positions, each
 bought with an equal share of that strategy's money; options are bought in whole contracts.
 """
@@ -105,7 +110,20 @@ def _mark(p: dict, stocks: dict, option_quote, today: pd.Timestamp, side: str = 
 
 
 # ------------------------------------------------------------------------------------------------ step
-def _close(a: dict, p: dict, price: float, src: str, reason: str, now: datetime) -> None:
+def _shadow(a: dict, p: dict, kind: str, price: float, now: datetime, reason: str) -> None:
+    """Keep following, on paper only, a position the AI desk closed or skipped, to the exit its rule would have
+    taken. kind: close (sold early), stop (sold at a stop the desk raised), skip (ticket not bought)."""
+    a.setdefault("shadow", []).append(dict(p, kind=kind, desk_price=price, desk_time=now.isoformat(timespec="seconds"), desk_reason=reason,
+                                           stop=p.get("rule_stop", p["stop"]), rule_price=price, done=False))
+    del a["shadow"][:-200]
+
+
+def _shadow_effect(x: dict) -> float:
+    """Dollars the desk's decision added (+) or cost (-) against the rule, so far or at the rule's exit."""
+    return (x["desk_price"] - x["rule_price"]) * x["qty"] * x["per"]
+
+
+def _close(a: dict, p: dict, price: float, src: str, reason: str, now: datetime, by: str = "trader") -> None:
     fee = FEE * p["qty"] if p["instrument"] != "shares" else 0.0
     got = price * p["qty"] * p["per"] - fee
     pnl = got - p["cost"]
@@ -113,16 +131,102 @@ def _close(a: dict, p: dict, price: float, src: str, reason: str, now: datetime)
     a["positions"].remove(p)
     a["closed"].insert(0, dict(p, exit_time=now.isoformat(timespec="seconds"), exit_price=price, exit_source=src, reason=reason, pnl=pnl, ret=pnl / p["cost"]))
     _event(a, now, "sell", f"Sold {p['qty']} {p['contract']} at ${price:,.2f} ({src}): {reason}. Result {pnl:+,.0f} dollars ({pnl / p['cost'] * 100:+.0f}%).",
-           ticker=p["ticker"], strategy=p["strategy"])
+           role=by, ticker=p["ticker"], strategy=p["strategy"])
 
 
 def _equity(a: dict) -> float:
     return a["cash"] + sum((p.get("last_price") or p["entry_price"]) * p["qty"] * p["per"] for p in a["positions"])
 
 
-def step(trades: dict | None = None, quotes=None, option_quote=None, now: datetime | None = None) -> dict:
-    """One pass of the monitor: mark, apply exits, take new tickets, write the notes. Safe to call often."""
-    from . import live
+def _briefing(a: dict, ideas: dict, today: pd.Timestamp, fresh: bool) -> dict:
+    """Everything the AI desk is given: facts already on file, nothing else."""
+    from . import signals
+    eq = _equity(a)
+    sig = lambda t: [dict(text=g["text"], tone=g["tone"], date=g["date"], strong=g["strong"]) for g in signals.for_symbol(t, today.date(), top=5)]
+    strategies = []
+    for k, s in ideas.items():
+        r = s.get("record") or {}
+        strategies.append(dict(key=k, label=s["label"], hold=s.get("hold"), passed_its_test=bool(s.get("passes")), confidence=s.get("confidence"),
+                               why_not=s.get("why_not"), condition=s.get("condition"), option_prices_are_estimates=s.get("kind") == "option",
+                               record={x: r.get(x) for x in ("n", "win", "avg", "median", "p10", "worst", "target_hit", "stop_hit", "timed_out", "held", "up_years", "years", "worst_year", "worst_year_avg") if x in r},
+                               plan_share_of_account=a["plan"].get(k)))
+    positions = []
+    for p in a["positions"]:
+        px = p.get("last_price") or p["entry_price"]
+        positions.append(dict(id=p["id"], strategy=p["strategy"], ticker=p["ticker"], contract=p["contract"], quantity=p["qty"], cost_dollars=round(p["cost"]),
+                              bought=p["entry_date"], entry_price=p["entry_price"], entry_price_source=p["entry_source"], price_now=px,
+                              price_now_source=p.get("last_source"), result_pct=round((px / p["entry_price"] - 1) * 100, 1),
+                              value_dollars=round(px * p["qty"] * p["per"]), target=round(p["target"], 2), stop=round(p["stop"], 2),
+                              stop_raised_by_desk=("rule_stop" in p), exit_by=p["exit_by"],
+                              sessions_left=int(pd.bdate_range(today, pd.Timestamp(p["exit_by"])).size) - 1, signals=sig(p["ticker"])))
+    new = []
+    if fresh:
+        for k in a["plan"]:
+            s = ideas.get(k) or {}
+            if s.get("passes"):
+                new += [dict(strategy=k, ticker=c["ticker"], contract=c["contract"], ticket_price=c["buy_at"], exit_by=c["exit_by"],
+                             already_held_in_this_strategy=any(p["ticker"] == c["ticker"] and p["strategy"] == k for p in a["positions"]),
+                             signals=sig(c["ticker"])) for c in s.get("ideas", [])]
+    wk = weeks(a)
+    done = [x for x in a.get("shadow", [])]
+    return dict(today=str(today.date()), account=dict(started=a["started_at"][:10], start_dollars=a["start_cash"], value_dollars=round(eq), cash_dollars=round(a["cash"]),
+                                                      result_pct=round((eq / a["start_cash"] - 1) * 100, 2), positions_per_strategy=a["slots"]),
+                week=wk[0] if wk else None, strategies=strategies, positions=positions, new_tickets=new,
+                rule_checks=[dict(role=n["role"], text=n["text"]) for n in notes(a, ideas, today)],
+                recent_closed=[dict(contract=c["contract"], reason=c["reason"], result_dollars=round(c["pnl"]), when=c["exit_time"][:10]) for c in a["closed"][:8]],
+                desk_score_so_far=dict(decisions=len(done), dollars_against_the_rules=round(sum(_shadow_effect(x) for x in done))))
+
+
+def _meeting(a: dict, ideas: dict, today: pd.Timestamp, now: datetime, stocks: dict, option_quote, fresh: bool, meet) -> dict:
+    """Hold one AI desk meeting and carry out what the portfolio manager decided, within the fixed limits:
+    close a position, raise a stop, or pass on a new ticket. Returns the tickets to pass on."""
+    stamp = now.isoformat(timespec="seconds")
+    try:
+        m = meet(_briefing(a, ideas, today, fresh))
+    except Exception as e:                       # the account never stops because the desk could not meet
+        m = dict(model=None, reports={}, errors={"desk": type(e).__name__}, decision=None, cost_usd=0.0)
+    veto, done, refused = {}, [], []
+    open_ = {p["id"]: p for p in a["positions"]}
+    tickets = {(k, c["ticker"]) for k, s in ideas.items() if s.get("passes") for c in s.get("ideas", [])} if fresh else set()
+    for act in (m.get("decision") or {}).get("actions", []):
+        kind, why = act.get("action"), (act.get("reason") or "").strip()
+        p = open_.get(act.get("position_id"))
+        if kind == "close" and p is not None and p in a["positions"]:
+            px, src = _mark(p, stocks, option_quote, today, "sell")
+            if px is None:
+                refused.append(dict(act, refused="no price to sell at right now"))
+                continue
+            _shadow(a, p, "close", px, now, why)
+            _close(a, p, px, src, f"the AI desk closed it early. {why}", now, by="pm")
+            a["events"][0]["ai"] = True
+            done.append(dict(act, contract=p["contract"], price=px))
+        elif kind == "tighten_stop" and p is not None and p in a["positions"]:
+            new, px = act.get("new_stop"), p.get("last_price") or p["entry_price"]
+            if not new or not (p["stop"] < new < px):
+                refused.append(dict(act, refused="a stop can only be raised, and must stay below the current price"))
+                continue
+            p.setdefault("rule_stop", p["stop"])
+            _event(a, now, "adjust", f"The AI desk raised the stop on {p['contract']} from ${p['stop']:,.2f} to ${new:,.2f}. {why}", role="pm", ticker=p["ticker"], strategy=p["strategy"], ai=True)
+            p["stop"] = float(new)
+            done.append(dict(act, contract=p["contract"]))
+        elif kind == "skip_ticket" and (act.get("strategy"), act.get("ticker")) in tickets:
+            veto[(act["strategy"], act["ticker"])] = why
+            done.append(act)
+        else:
+            refused.append(dict(act, refused="not one of the three allowed actions on an open position or one of today's tickets"))
+    a["desk"] = dict(time=stamp, model=m.get("model"), reports=m.get("reports", {}), errors=m.get("errors", {}), cost_usd=m.get("cost_usd"),
+                     summary=(m.get("decision") or {}).get("summary"), week=(m.get("decision") or {}).get("week"),
+                     rejected=(m.get("decision") or {}).get("rejected", []), actions=done, refused=refused)
+    a.setdefault("meetings", []).insert(0, dict(time=stamp, actions=len(done), cost_usd=m.get("cost_usd"), summary=a["desk"]["summary"], failed=m.get("decision") is None))
+    del a["meetings"][200:]
+    return veto
+
+
+def step(trades: dict | None = None, quotes=None, option_quote=None, now: datetime | None = None, meet=None) -> dict:
+    """One pass of the monitor: mark, apply exits, let the AI desk meet, take new tickets, write the notes.
+    Safe to call often."""
+    from . import desk, live
+    meet = meet or desk.meet
     quotes = quotes or live.quotes
     option_quote = option_quote or live.option_quote
     now = now or _now()
@@ -138,7 +242,7 @@ def step(trades: dict | None = None, quotes=None, option_quote=None, now: dateti
         fresh = trades.get("for_date") and trades["for_date"] not in a["entered"]
         want = [c["ticker"] for s in ideas.values() for c in s.get("ideas", [])] if fresh else []
         try:
-            stocks = quotes(list(dict.fromkeys([p["ticker"] for p in a["positions"]] + want + ["SPY"])))
+            stocks = quotes(list(dict.fromkeys([p["ticker"] for p in a["positions"]] + [x["ticker"] for x in a.get("shadow", []) if not x["done"]] + want + ["SPY"])))
         except Exception:
             stocks = {}
         spy = (stocks.get("SPY") or {}).get("price")
@@ -155,7 +259,26 @@ def step(trades: dict | None = None, quotes=None, option_quote=None, now: dateti
                 "the exit date arrived" if str(today.date()) >= p["exit_by"] and not (p["exit_by"] == p["entry_date"] and src != "live price") else None
             if hit:
                 sell, ssrc = _mark(p, stocks, option_quote, today, "sell")
-                _close(a, p, sell or px, ssrc if sell else src, hit, now)
+                early = hit == "the stop was reached" and px > p.get("rule_stop", p["stop"])
+                if early:
+                    _shadow(a, p, "stop", sell or px, now, "the stop the AI desk raised was reached")
+                _close(a, p, sell or px, ssrc if sell else src, "the stop the AI desk raised was reached" if early else hit, now)
+
+        # 1b. keep following what the AI desk closed or skipped, to the rule's own exit
+        for x in a.get("shadow", []):
+            if x["done"]:
+                continue
+            px, src = _mark(x, stocks, option_quote, today)
+            if px is None:
+                continue
+            x["rule_price"] = px
+            if px >= x["target"] or px <= x["stop"] or str(today.date()) >= x["exit_by"]:
+                x.update(done=True, rule_exit="target" if px >= x["target"] else "stop" if px <= x["stop"] else "exit date", rule_time=now.isoformat(timespec="seconds"))
+
+        # 1c. the AI desk meets: at each new scan, and through the day while the market is open
+        veto = {}
+        if desk.due(a, now, bool(fresh)):
+            veto = _meeting(a, ideas, today, now, stocks, option_quote, fresh, meet)
 
         # 2. take today's tickets, once per scan day, into free slots
         if fresh:
@@ -187,10 +310,12 @@ def step(trades: dict | None = None, quotes=None, option_quote=None, now: dateti
                         continue
                     fee = FEE * qty if p["instrument"] != "shares" else 0.0
                     cost = px * qty * c["per"] + fee
-                    if p["instrument"] == "shares":
-                        tgt, stp = px * (1 + c["target_pct"]), px * (1 - c["stop_pct"])
-                    else:
-                        tgt, stp = px * (1 + c["target_pct"]), px * (1 - c["stop_pct"])
+                    tgt, stp = px * (1 + c["target_pct"]), px * (1 - c["stop_pct"])
+                    if (key, c["ticker"]) in veto:
+                        why = veto[(key, c["ticker"])]
+                        _shadow(a, dict(p, qty=qty, entry_price=px, cost=cost, target=tgt, stop=stp), "skip", px, now, why)
+                        _event(a, now, "skip", f"The AI desk passed on {c['contract']}: {why}", role="pm", ticker=c["ticker"], strategy=key, ai=True)
+                        continue
                     p.update(qty=qty, entry_price=px, entry_source=src, entry_time=now.isoformat(timespec="seconds"), cost=cost, target=tgt, stop=stp,
                              last_price=px, last_source=src, last_time=now.isoformat(timespec="seconds"))
                     a["next_id"] += 1
@@ -320,11 +445,24 @@ def notes(a: dict, ideas: dict, today: pd.Timestamp) -> list[dict]:
     return out
 
 
+def _desk_on() -> bool:
+    from . import desk
+    return desk.enabled()
+
+
+def _score(a: dict) -> dict:
+    """What the AI desk's decisions added or cost against the plain rules, decision by decision."""
+    rows = [dict(kind=x["kind"], contract=x["contract"], ticker=x["ticker"], when=x["desk_time"], reason=x["desk_reason"], desk_price=x["desk_price"],
+                 rule_price=x["rule_price"], settled=x["done"], rule_exit=x.get("rule_exit"), effect=_shadow_effect(x)) for x in reversed(a.get("shadow", []))]
+    return dict(decisions=len(rows), settled=sum(r["settled"] for r in rows), effect=sum(r["effect"] for r in rows),
+                helped=sum(r["effect"] > 0 for r in rows), spent_usd=round(sum(m.get("cost_usd") or 0 for m in a.get("meetings", [])), 2), rows=rows[:40])
+
+
 def view() -> dict:
     """The account as the page shows it: totals, weeks, positions with their marks, the monitor's notes and log."""
     a = load()
     if a is None:
-        return dict(started=False, start_cash=START_CASH, plan=PLAN, slots=SLOTS, roles=ROLES)
+        return dict(started=False, start_cash=START_CASH, plan=PLAN, slots=SLOTS, roles=ROLES, desk_on=_desk_on())
     eq = _equity(a)
     spy = next((r["spy"] for r in reversed(a["equity"]) if r.get("spy")), None)
     pos = []
@@ -342,7 +480,8 @@ def view() -> dict:
                 pnl=eq - a["start_cash"], ret=eq / a["start_cash"] - 1, spy_ret=(spy / a["spy_start"] - 1) if spy and a.get("spy_start") else None,
                 realised=sum(c["pnl"] for c in a["closed"]), open_pnl=sum(p["pnl"] for p in pos), closed_n=len(a["closed"]), wins=len(wins),
                 plan=a["plan"], slots=a["slots"], by_strategy=by, positions=sorted(pos, key=lambda p: p["ret"]), closed=a["closed"][:60],
-                weeks=weeks(a), curve=a["equity"][-260:], notes=a.get("notes", []), events=a["events"][:80], roles=ROLES)
+                weeks=weeks(a), curve=a["equity"][-260:], notes=a.get("notes", []), events=a["events"][:80], roles=ROLES,
+                desk=a.get("desk"), desk_on=_desk_on(), meetings=a.get("meetings", [])[:20], desk_score=_score(a))
 
 
 def stale(a: dict | None = None) -> bool:

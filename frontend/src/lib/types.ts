@@ -288,7 +288,7 @@ export interface Trades { for_date: string; made_at: string; market: { state?: s
 export interface IncomeRow { key: StrategyKey; label: string; hold: string; kind: string; confidence: Confidence; modelled: boolean; stake_per_dollar: number;
   capital_avg_per_dollar: number; capital_max_per_dollar: number; trades_per_week: number; avg_open: number; max_open: number; win: number; avg: number; p10: number;
   held: number; up_years: number; years: number; worst_year: number | null; worst_year_per_dollar: number | null; condition: string | null }
-export interface PaperNote { role: string; level: "info" | "warn" | "good"; text: string; ticker?: string }
+export interface PaperNote { role?: string; level: "info" | "warn" | "good"; text: string; ticker?: string }
 export interface PaperPosition { id: number; strategy: StrategyKey; label: string; ticker: string; contract: string; instrument: string; qty: number; per: number;
   entry_date: string; entry_price: number; entry_source: string; cost: number; target: number; stop: number; exit_by: string;
   last_price: number | null; last_source: string; value: number; pnl: number; ret: number }
@@ -298,7 +298,14 @@ export interface PaperAccount { started: boolean; start_cash: number; started_at
   by_strategy: Record<string, { open: number; invested: number; open_pnl: number; closed: number; realised: number; wins: number; share: number }>;
   positions: PaperPosition[]; closed: PaperClosed[]; notes: PaperNote[];
   weeks: { week_of: string; through: string; start: number; end: number; pnl: number; ret: number; spy_ret: number | null; closed: number; realised: number; wins: number }[];
-  curve: { date: string; equity: number }[]; events: { time: string; kind: "buy" | "sell" | "skip"; role: string; text: string }[] }
+  curve: { date: string; equity: number }[]; events: { time: string; kind: "buy" | "sell" | "skip" | "adjust"; role: string; text: string; ai?: boolean }[];
+  desk_on: boolean; desk?: DeskMeeting | null; meetings?: { time: string; actions: number; cost_usd: number | null; summary: string | null; failed: boolean }[];
+  desk_score?: { decisions: number; settled: number; effect: number; helped: number; spent_usd: number;
+    rows: { kind: "close" | "stop" | "skip"; contract: string; ticker: string; when: string; reason: string; desk_price: number; rule_price: number; settled: boolean; rule_exit: string | null; effect: number }[] } }
+export interface DeskAction { action: string; ticker: string; strategy: string | null; position_id: number | null; new_stop: number | null; reason: string; confidence: string; contract?: string; refused?: string }
+export interface DeskMeeting { time: string; model: string | null; summary: string | null; week: string | null; cost_usd: number | null; errors: Record<string, string>;
+  reports: Record<string, { view: string; points: PaperNote[]; proposals: DeskAction[] }>;
+  actions: DeskAction[]; refused: DeskAction[]; rejected: { ticker: string; action: string; proposed_by: string; why_not: string }[] }
 export interface PlanRow { strategy: StrategyKey; label: string; hold: string; confidence: Confidence; status: "trade" | "watch" | "none";
   action: string; ticket: TradeTicket | null; record: TradeRecord | null; reason: string }
 export interface StockPlan { ticker: string; as_of: string; price: number | null; daily_move: number | null; group: number; liquid: boolean; plans: PlanRow[];
