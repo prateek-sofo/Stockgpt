@@ -1,5 +1,5 @@
 # Single-container deploy: build the UI, then serve UI + API with uvicorn.
-FROM node:22-slim AS ui
+FROM node:26-slim AS ui
 WORKDIR /app/frontend
 COPY frontend/package*.json ./
 RUN npm ci --no-audit --no-fund
