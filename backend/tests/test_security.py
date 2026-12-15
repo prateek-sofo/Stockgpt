@@ -128,8 +128,8 @@ def test_headers_and_closed_defaults(site):
     assert "script-src 'self'" in r.headers["content-security-policy"] and "frame-ancestors 'none'" in r.headers["content-security-policy"]
     assert r.headers["x-content-type-options"] == "nosniff" and r.headers["x-frame-options"] == "DENY"
     assert r.headers["cache-control"] == "public, max-age=60"
-    assert c.get("/docs").status_code != 200 or "swagger" not in c.get("/docs").text.lower()
-    assert c.get("/openapi.json").headers.get("content-type", "").startswith("application/json") is False
+    assert "swagger" not in c.get("/docs").text.lower()            # the interactive docs are off by default
+    assert '"openapi"' not in c.get("/openapi.json").text and '"paths"' not in c.get("/openapi.json").text
     assert c.request("DELETE", "/api/ticker/AAA").status_code == 405
     assert c.get("/api/ticker/AAA?x=" + "a" * 3000).status_code == 413
 
