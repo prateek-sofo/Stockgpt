@@ -28,12 +28,16 @@ def walk_forward(panel: pd.DataFrame, features: list[str] | None = None, progres
     features = features or feature_columns(panel)
     dates = panel.index.get_level_values("date").unique().sort_values()
     preds, models = [], []
+    # only what a model reads: copying every column for each refit does not fit the server's memory. The
+    # two flags are for the learning loop's corrections
+    need = set(features) | {cfg.target, "z_oc", "z5_x", "is_earnings", "news_on_count"}
+    keep = [c for c in panel.columns if c in need]
     starts = list(range(cfg.min_train_days, len(dates), cfg.retrain_every_days))
     for n, b in enumerate(starts):
         train_end = dates[b - cfg.embargo_days]
         test_dates = dates[b:b + cfg.retrain_every_days]
-        tr = panel[panel.index.get_level_values("date") < train_end]
-        te = panel[panel.index.get_level_values("date").isin(test_dates)]
+        tr = panel.loc[panel.index.get_level_values("date") < train_end, keep]
+        te = panel.loc[panel.index.get_level_values("date").isin(test_dates), keep]
         model = HierarchicalModel(features).fit(tr)
         # calibrate on all *earlier* out-of-sample predictions (never on this block)
         if preds:
