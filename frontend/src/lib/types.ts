@@ -256,3 +256,34 @@ export interface StockPage { ticker: string; verdict: { label: string; tone: Ton
   analysts: { data: AnalystData | null; read: Read | null }; insiders: { data: InsiderData | null; read: Read | null };
   holders: { data: HolderData | null; read: Read | null }; facts: { label: string; value: string; text: string; tone: Tone }[];
   about: string | null; street_as_of: string | null; street_source: string | null }
+
+// ---- trade tickets (stockgpt.trades) ----
+export type StrategyKey = "day" | "swing" | "position" | "leaps" | "shares";
+export type Confidence = "high" | "medium" | "failed";
+export interface TradeRecord { n: number; avg: number; win: number; median: number; p10: number; p90: number; target_hit: number; stop_hit: number;
+  held: number; years: number; up_years: number }
+export interface TradeTally extends TradeRecord { worst: number; timed_out: number; first_half: number | null; second_half: number | null;
+  first_years: number[]; second_years: number[]; worst_year: number | null; worst_year_avg: number | null;
+  by_year: { year: number; n: number; avg: number; win: number }[] }
+export interface TradeTicket { strategy: StrategyKey; ticker: string; name: string; sector: string; group: number | null; stock_price: number;
+  buy_on: string; exit_by: string; action: "Buy call" | "Buy put" | "Buy shares"; instrument: "call" | "put" | "shares"; contract: string;
+  strike?: number; expiry?: string; unit: "contract" | "share"; per: number; buy_at: number; sell_at: number; stop_at: number;
+  target_pct: number; stop_pct: number; reward_to_risk: number; stock_target: number | null; stock_stop: number | null; breakeven?: number;
+  implied_vol?: number; sessions_left?: number; risk: number; reward: number; max_loss: number; source: string;
+  confidence: Confidence; record: TradeRecord }
+export interface StrategyView { key: StrategyKey; label: string; hold: string; days: number; kind: "option" | "shares"; what: string; modelled: boolean;
+  rule: { target: number; stop: number; unit: string }; passes: boolean; confidence: Confidence; why_not: string | null;
+  record: TradeTally; no_stop: TradeRecord; no_exit: TradeRecord; sides: { calls: TradeRecord; puts: TradeRecord } | null;
+  groups: (TradeRecord & { group: number; name: string; passes: boolean; worst_year: number | null; worst_year_avg: number | null })[];
+  tested: { target: number | null; stop: number | null; n: number; avg: number; win: number; p10: number; target_hit: number; stop_hit: number;
+    first_half: number | null; second_half: number | null; up_years: number; years: number; chosen: boolean }[];
+  since: string | null; through: string | null; ideas: TradeTicket[]; watch: TradeTicket[];
+  recent: { date: string; ticker: string; result: number; how: string; sessions: number }[] }
+export interface Trades { for_date: string; made_at: string; market: { state?: string; line?: string };
+  assumptions: { iv_ratio: number; iv_note: string; option_cost: number; stock_cost: number; rate: number; requirement: string };
+  strategies: StrategyView[] }
+export interface PlanRow { strategy: StrategyKey; label: string; hold: string; confidence: Confidence; status: "trade" | "watch" | "none";
+  action: string; ticket: TradeTicket | null; record: TradeRecord | null; reason: string }
+export interface StockPlan { ticker: string; as_of: string; price: number | null; daily_move: number | null; group: number; liquid: boolean; plans: PlanRow[] }
+export interface PlanIndex { for_date: string; strategies: { key: StrategyKey; label: string; hold: string }[];
+  rows: ({ t: string; n: string; s: string; p: number | null; g: number } & Partial<Record<StrategyKey, string>>)[] }

@@ -1,22 +1,25 @@
 import clsx from "clsx";
-import { Activity, BarChart3, Calculator, CalendarCheck, ChevronDown, Database, Globe2, LineChart, List, Menu, Moon, Search, Sun, Sunrise, Telescope, GraduationCap } from "lucide-react";
+import { Activity, BarChart3, Calculator, CalendarCheck, ChevronDown, ClipboardList, Database, Globe2, Grid3x3, LineChart, List, Menu, Moon, Search, ShieldCheck, Sun, Sunrise, Telescope, GraduationCap } from "lucide-react";
 import { useEffect, useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { STATIC, useApi } from "../lib/api";
-import type { Meta } from "../lib/types";
+import type { Meta, Trades } from "../lib/types";
 
-// The rail is for someone who is not a trader: the picks, how they did, and the backdrop come first.
-// Everything a professional would want is still here, under one "Advanced" group that starts closed.
+// The rail follows how a trader works: today's orders, every stock against every time frame, and the
+// test behind the tickets. The research underneath is still here, under "Research", which starts closed.
 type Item = { to: string; label: string; icon: typeof Activity };
 const MAIN: Item[] = [
-  { to: "/", label: "Picks", icon: Sunrise },
+  { to: "/", label: "Trade desk", icon: ClipboardList },
+  { to: "/ideas", label: "All ideas", icon: Grid3x3 },
+  { to: "/track", label: "Track record", icon: ShieldCheck },
   { to: "/market", label: "Market mood", icon: Globe2 },
-  { to: "/stocks", label: "All stocks", icon: List },
   { to: "/news", label: "News", icon: Activity },
 ];
 const ADVANCED: Item[] = [
-  { to: "/desk", label: "Day-trading desk", icon: LineChart },
-  { to: "/record", label: "Day-trade record", icon: CalendarCheck },
+  { to: "/picks", label: "Long-term picks", icon: Sunrise },
+  { to: "/stocks", label: "All stocks", icon: List },
+  { to: "/desk", label: "Daily model", icon: LineChart },
+  { to: "/record", label: "Daily model record", icon: CalendarCheck },
   { to: "/performance", label: "Backtest", icon: BarChart3 },
   { to: "/learning", label: "Learning loop", icon: GraduationCap },
   { to: "/longterm", label: "Fundamentals rank", icon: Telescope },
@@ -48,7 +51,7 @@ function RailLink({ to, label, icon: Icon }: Item) {
   return (
     <NavLink to={to} end={to === "/"}
       className={({ isActive }) => clsx("flex items-center gap-2.5 rounded-[6px] px-2 py-1.5 text-[13.5px] font-medium transition-colors",
-        isActive ? "bg-ink-850 text-ink-100" : "text-ink-200 hover:bg-ink-800 hover:text-ink-100")}>
+        isActive ? "bg-ink-850 font-semibold text-ink-100" : "text-ink-200 hover:bg-ink-800 hover:text-ink-100")}>
       <Icon className="h-4 w-4 text-ink-400" strokeWidth={1.75} />{label}
     </NavLink>
   );
@@ -56,6 +59,8 @@ function RailLink({ to, label, icon: Icon }: Item) {
 
 export default function Layout() {
   const { data: meta } = useApi<Meta>("meta");
+  const { data: trades } = useApi<Trades>("trades");
+  const mood = trades?.market?.state;
   const [q, setQ] = useState("");
   const [open, setOpen] = useState(false);
   const nav = useNavigate();
@@ -72,7 +77,7 @@ export default function Layout() {
   }, []);
   return (
     <div className="flex min-h-full">
-      <aside className={clsx("fixed inset-y-0 left-0 z-40 w-[216px] shrink-0 flex-col border-r border-ink-700 bg-ink-950 px-3 py-3 md:sticky md:top-0 md:flex md:h-screen",
+      <aside className={clsx("fixed inset-y-0 left-0 z-40 w-[232px] shrink-0 flex-col border-r border-ink-700 bg-ink-900 px-3 py-3 md:sticky md:top-0 md:flex md:h-screen",
         open ? "flex" : "hidden")}>
         <NavLink to="/" className="mb-3 flex items-center gap-2 px-2 py-1.5">
           <span className="grid h-6 w-6 place-items-center rounded-[6px] bg-ink-100"><LineChart className="h-3.5 w-3.5 text-ink-950" strokeWidth={2.5} /></span>
@@ -81,7 +86,7 @@ export default function Layout() {
         <nav className="flex-1 overflow-y-auto">
           {MAIN.map((it) => <RailLink key={it.to} {...it} />)}
           <button onClick={() => setAdv(!adv)} className="t-rail mt-4 flex w-full items-center justify-between px-2 pb-1.5 hover:text-ink-100" aria-expanded={adv}>
-            Advanced<ChevronDown className={clsx("h-3.5 w-3.5 transition-transform", adv && "rotate-180")} />
+            Research<ChevronDown className={clsx("h-3.5 w-3.5 transition-transform", adv && "rotate-180")} />
           </button>
           {adv && ADVANCED.map((it) => <RailLink key={it.to} {...it} />)}
         </nav>
@@ -99,7 +104,7 @@ export default function Layout() {
       {open && <button className="fixed inset-0 z-30 bg-black/30 md:hidden" aria-label="Close menu" onClick={() => setOpen(false)} />}
 
       <div className="min-w-0 flex-1">
-        <header className="sticky top-0 z-20 flex h-[52px] items-center gap-3 border-b border-ink-700 bg-ink-950/95 px-4 backdrop-blur md:px-8">
+        <header className="sticky top-0 z-20 flex h-[52px] items-center gap-3 border-b border-ink-700 bg-ink-900/95 px-4 backdrop-blur md:px-8">
           <button className="rounded-[6px] p-1.5 text-ink-300 hover:bg-ink-800 md:hidden" aria-label="Open menu" onClick={() => setOpen(true)}><Menu className="h-4 w-4" /></button>
           <form onSubmit={(e) => { e.preventDefault(); if (q.trim()) nav(`/t/${q.trim().toUpperCase()}`); setQ(""); }}
             className="flex h-[30px] w-full max-w-[300px] items-center gap-2 rounded-[6px] bg-ink-850 px-2.5 focus-within:outline focus-within:outline-2 focus-within:outline-accent">
@@ -108,9 +113,13 @@ export default function Layout() {
               className="w-full bg-transparent text-[13px] text-ink-100 outline-none placeholder:text-ink-400" />
             <kbd className="num hidden text-[11px] text-ink-400 sm:block">⌘K</kbd>
           </form>
-          <span className="ml-auto hidden text-[12.5px] text-ink-400 lg:block">Research tool, not investment advice</span>
+          {mood && mood !== "unknown" && (
+            <NavLink to="/market" title={trades?.market?.line} className={clsx("chip ml-auto hidden sm:inline-flex", mood === "falling" ? "bg-down/10 text-down" : mood === "rising" ? "bg-up/10 text-up" : "bg-amber/10 text-amber")}>
+              <span className={clsx("h-1.5 w-1.5 rounded-full", mood === "falling" ? "bg-down" : mood === "rising" ? "bg-up" : "bg-amber")} />Market is {mood}
+            </NavLink>)}
+          <span className={clsx("hidden text-[12.5px] text-ink-400 lg:block", !(mood && mood !== "unknown") && "ml-auto")}>Research tool, not investment advice</span>
           <button onClick={toggle} aria-label="Switch light or dark theme" title="Switch theme"
-            className="ml-auto rounded-[6px] p-1.5 text-ink-300 hover:bg-ink-800 hover:text-ink-100 lg:ml-0">
+            className={clsx("rounded-[6px] p-1.5 text-ink-300 hover:bg-ink-800 hover:text-ink-100", !(mood && mood !== "unknown") && "ml-auto lg:ml-0")}>
             {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
           </button>
         </header>

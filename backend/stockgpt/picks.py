@@ -619,6 +619,12 @@ def build(panel: pd.DataFrame, preds: pd.DataFrame, tables: dict, log=print) -> 
         shards.setdefault(t[0] if t[0].isalpha() else "0", {})[t] = clean(v)
     for k, v in shards.items():
         (vdir / f"{k}.json").write_text(json.dumps(v, separators=(",", ":")))
+    try:                                                   # the same evidence, as trade tickets for each way of trading
+        from . import trades
+        trades.build(ev, tables, mkt, rule_all, log=log)
+    except Exception as e:                                 # never block the picks
+        import traceback
+        log(f"trades failed: {e}\n{traceback.format_exc()}")
     log("picks: " + ", ".join(f"{len(h['picks'])} for {h['label']}" + ("" if h["passes"] else " (test not passed)") for h in out["horizons"].values())
         + f"; {len(views):,} stock views")
     return out

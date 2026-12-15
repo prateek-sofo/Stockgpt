@@ -143,6 +143,28 @@ def picks():
     return _load("picks.json")
 
 
+@app.get("/api/trades")
+def trades():
+    """Trade tickets for each way of trading, with the tested record behind each rule (stockgpt.trades)."""
+    return _load("trades.json")
+
+
+@app.get("/api/plans")
+def plans():
+    """Every tradable stock against every time frame: trade, watch or no trade."""
+    return _load("plans/index.json")
+
+
+@app.get("/api/plan/{symbol}")
+def plan(symbol: str):
+    """One stock's ticket for every time frame."""
+    sym = _symbol(symbol)
+    row = _load(f"plans/{sym[0] if sym[0].isalpha() else '0'}.json").get(sym)
+    if row is None:
+        raise HTTPException(404, "not found")
+    return row
+
+
 @app.get("/api/stock/{symbol}")
 def stock(symbol: str):
     """The stock page in one answer: recommendation, reasons, risks, analysts, insiders, big holders."""

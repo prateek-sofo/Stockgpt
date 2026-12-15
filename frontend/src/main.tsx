@@ -11,6 +11,9 @@ import Record from "./pages/Record";
 import Stocks from "./pages/Stocks";
 import Today from "./pages/Today";
 import Picks from "./pages/Picks";
+import Desk from "./pages/Desk";
+import Ideas from "./pages/Ideas";
+import Track from "./pages/Track";
 import Longterm from "./pages/Longterm";
 import Market from "./pages/Market";
 import Planner from "./pages/Planner";
@@ -25,7 +28,10 @@ createRoot(document.getElementById("root")!).render(
     <Router>
       <Routes>
         <Route element={<Layout />}>
-          <Route index element={<Picks />} />
+          <Route index element={<Desk />} />
+          <Route path="ideas" element={<Ideas />} />
+          <Route path="track" element={<Track />} />
+          <Route path="picks" element={<Picks />} />
           <Route path="desk" element={<Today />} />
           <Route path="news" element={<News />} />
           <Route path="record" element={<Record />} />

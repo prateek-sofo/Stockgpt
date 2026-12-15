@@ -4,6 +4,7 @@ import { useState, type ReactNode } from "react";
 import { Link, useParams } from "react-router-dom";
 import { Bar, BarChart, CartesianGrid, Cell, Legend, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import CandleChart from "../components/CandleChart";
+import TradePlans from "../components/TradePlans";
 import { Card, chartTooltip, ErrorBox, Loading, PageHeader, Pill, SentDot, Stat, Tabs, ToneDot, TonePill } from "../components/ui";
 import { STATIC, useApi, useLive, safeUrl } from "../lib/api";
 import { compact, num, pct, tone, TRAIT_LABEL, usd } from "../lib/format";
@@ -371,14 +372,16 @@ export default function Ticker() {
   const S = sym.toUpperCase();
   const { data: shard, error } = useApi<Record<string, Light> & { _dates: string[] }>(`light/${/^[A-Z]/.test(S) ? S[0] : "0"}`);
   const { data: full } = useApi<TickerProfile>(`ticker/${S}`);
+  const fullSeries = (full?.prices ?? []).slice(-126).map((p) => ({ d: p.d, c: p.c })).filter((p) => p.c != null);
   if (!shard && !error) return <Loading />;
   const d = shard?.[S];
   if (!d) {
     // no tracker summary for this ticker (or the tracker has not run): the recommendation still stands on its own
     return (
       <div>
-        <Link to="/" className="mb-3 inline-flex items-center gap-1 text-[13.5px] text-ink-400 hover:text-ink-100"><ArrowLeft className="h-3.5 w-3.5" />Picks</Link>
+        <Link to="/" className="mb-3 inline-flex items-center gap-1 text-[13.5px] text-ink-400 hover:text-ink-100"><ArrowLeft className="h-3.5 w-3.5" />Trade desk</Link>
         <PageHeader title={<span className="flex flex-wrap items-center gap-3">{S}<span className="text-[15px] font-normal text-ink-400">{full?.name}</span></span>} sub={full?.sector} />
+        <TradePlans sym={S} series={fullSeries} />
         <Recommendation sym={S} />
         {full && (
           <details className="mt-4">
@@ -392,13 +395,14 @@ export default function Ticker() {
   const up = series.length > 1 && series[series.length - 1].c >= series[0].c;
   return (
     <div>
-      <Link to="/" className="mb-3 inline-flex items-center gap-1 text-[13.5px] text-ink-400 hover:text-ink-100"><ArrowLeft className="h-3.5 w-3.5" />Picks</Link>
+      <Link to="/" className="mb-3 inline-flex items-center gap-1 text-[13.5px] text-ink-400 hover:text-ink-100"><ArrowLeft className="h-3.5 w-3.5" />Trade desk</Link>
       <PageHeader
         title={<span className="flex flex-wrap items-center gap-3">{d.ticker}<span className="text-[15px] font-normal text-ink-400">{d.name}</span></span>}
         sub={<span>{d.exchange}{d.sector && ` · ${d.sector}`}</span>}
         right={d.price != null ? <div className="text-right"><div className="num text-[28px] font-semibold">{usd(d.price, 2)}</div>
           <div className={clsx("num text-[13px]", tone(d.chg.d1))}>{pct(d.chg.d1, 1)} on {day(d.as_of!)}</div></div> : <Pill color="amber">No current price</Pill>} />
 
+      <TradePlans sym={S} series={series.length > 1 ? series.slice(-126) : fullSeries} />
       <Recommendation sym={S} />
 
       <div className="grid grid-cols-1 gap-8 lg:grid-cols-[1.25fr_1fr]">

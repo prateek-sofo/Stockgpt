@@ -23,21 +23,21 @@
   --font-sans: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-display: "Geist", "Inter", system-ui, sans-serif;
   --font-mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
-  --color-ink-950: #ffffff;   /* page */
+  --color-ink-950: #f6f6f3;   /* page */
   --color-ink-900: #ffffff;   /* surface */
-  --color-ink-850: #f4f4f5;   /* sunk */
-  --color-ink-800: #f6f6f7;   /* hover */
-  --color-ink-700: #ececee;   /* hairline */
-  --color-ink-600: #dcdce0;   /* strong line */
-  --color-ink-500: #6b7482;   /* quietest text that still passes 4.5:1 */
-  --color-ink-400: #6b7482;
-  --color-ink-300: #3b4452;
-  --color-ink-200: #3b4452;
-  --color-ink-100: #0e1116;
-  --color-up: #0d7a55;
-  --color-down: #b42318;
+  --color-ink-850: #efeeea;   /* sunk */
+  --color-ink-800: #f3f2ee;   /* hover */
+  --color-ink-700: #e6e4df;   /* hairline */
+  --color-ink-600: #d6d3cc;   /* strong line */
+  --color-ink-500: #676c74;   /* quietest text that still passes 4.5:1 */
+  --color-ink-400: #676c74;
+  --color-ink-300: #50555c;
+  --color-ink-200: #50555c;
+  --color-ink-100: #15171a;
+  --color-up: #0a7447;
+  --color-down: #b3261e;
   --color-accent: #1e4fd8;    /* the model */
-  --color-amber: #a8650a;
+  --color-amber: #855000;
   --color-sky: #0f766e;
   --color-wash: #f1f4fd;      /* behind what the model says */
   --color-wash-line: #dce4fa;
