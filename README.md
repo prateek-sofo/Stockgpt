@@ -219,6 +219,18 @@ S3 under `briefs/` as the live track record) and Sundays 06:00 (SEC bulk refresh
   the option chains (front-week and 30-day ATM IV, volume, spread) and consensus EPS. History free data does not
   have accumulates from the first day; the backtest uses real IV and consensus wherever recorded.
 
+## Ranking model (since Dec 15, 2026)
+
+`horizon.py` ranks stocks for holds of one day to one month from prices back to 2005, filings and financials.
+Out of sample from 2020 to 2026: rank correlation 0.015 at one day and 0.018 at one week; the swing book built on
+it made 12.5% a year after costs with a worst drop of 46%, against a loss for the previous model. The chance that
+this is a real edge after all the variants tried is put at 20%, so it is unproven. Numbers and method:
+docs/RESEARCH.md section 9. The server refits it on Sundays and scores the next session after each close.
+It needs `data/raw/prices_history.parquet` (2005 to January 2019; kept in the project bucket under `data/`) and
+`events.parquet`; without them the scan falls back to the older model and says so in the log.
+
+The results below are from the earlier models.
+
 ## Real-data results (walk-forward, Jan 2020 → Nov 2026, 2,591 US companies, costs included)
 
 Holdout ablation (`python -m stockgpt.ablation`, train < 2024, test 2024-01 → 2026-11, liquid names):

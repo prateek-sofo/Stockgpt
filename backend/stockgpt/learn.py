@@ -47,7 +47,11 @@ def policy() -> dict:
     global _policy_cache
     if _policy_cache is None:
         p = DIR / "policy.json"
-        _policy_cache = {**DEFAULT_POLICY, **(json.loads(p.read_text()) if p.exists() else {})}
+        pol = json.loads(p.read_text()) if p.exists() else {}
+        from . import horizon
+        if horizon.active() and pol.get("model") != horizon.VERSION:
+            pol = {}                                     # a correction proven on another model says nothing about this one
+        _policy_cache = {**DEFAULT_POLICY, **pol}
     return _policy_cache
 
 
@@ -316,12 +320,17 @@ def weekly(max_train: int = 1_500_000) -> dict:
                     net_bps_day=full["net_bps_day"], hit_long=full["hit_long"], hit_short=full["hit_short"],
                     half1_bps=a["net_bps_day"], half2_bps=b["net_bps_day"])
 
-    base_p = fit(feats, pol["train_sessions"])
+    from . import horizon
+    new = horizon.lookup(test.index)                     # the live ranking scores, each from a model that never saw that year
+    base_p = fit(feats, pol["train_sessions"]) if new is None else new["mu"].fillna(0.0).values
+    if new is not None:
+        flipped = []                                     # its signals are retrained as a set, not dropped one by one
+        pol = {**pol, "model": horizon.VERSION}
     tried = [score("current model", None, base_p, pol, "what runs live now")]
     if flipped:
         tried.append(score("drop signals that flipped", "drop_features", fit([f for f in feats if f not in flipped], pol["train_sessions"]),
                            {**pol, "drop_features": sorted(set(pol["drop_features"]) | set(flipped))}, ", ".join(flipped)))
-    if not pol["train_sessions"]:
+    if new is None and not pol["train_sessions"]:
         tried.append(score("train on the last 2 years only", "train_sessions", fit(feats, 504), {**pol, "train_sessions": 504},
                            "markets change; older years may teach the wrong lessons"))
     tried.append(score("toggle: compare within sector", "sector_neutral", base_p, {**pol, "sector_neutral": not pol["sector_neutral"]},

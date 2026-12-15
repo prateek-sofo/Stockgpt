@@ -92,6 +92,8 @@ export interface Backtest {
   ticker_ic: { best: { ticker: string; ic: number }[]; worst: { ticker: string; ic: number }[]; dist: number[]; edges: number[] };
   trades: Trade[]; costs: Record<string, number>; risk: Record<string, number>;
   data_notes?: { level: "warn" | "info"; text: string }[];
+  holds?: { version: string; trained_through: string; holds: { days: number; ic: number; t: number; top_beat: number; bottom_beat: number; any_beat: number;
+    top_excess: number; top_excess_net: number; start: string; end: string; years: { year: number; ic: number; top_excess: number }[] }[] } | null;
 }
 
 export interface UniverseRow {

@@ -229,12 +229,61 @@ def _select(day: pd.DataFrame):
     return c.nlargest(r.max_positions, "ev_cal")
 
 
+class SwingBook:
+    """Long the `swing_k` strongest liquid stocks and short the `swing_k` weakest by the swing score (mu5),
+    1x each side, marked open to open. A name is kept until it leaves the strongest (or weakest)
+    `swing_keep` share of the day's stocks, and only then replaced by the best one not yet held: trading
+    on every change of rank costs more than the ranking earns."""
+
+    def __init__(self, sig: pd.DataFrame):
+        o = sig["open_px"]
+        nxt = o.groupby(level="ticker").shift(-1).fillna(sig["close_px"])        # the last day is marked at its close
+        self.move = (nxt / o - 1).replace([np.inf, -np.inf], np.nan)
+        self.side: dict[int, dict[str, dict]] = {1: {}, -1: {}}
+
+    def step(self, date, day: pd.DataFrame) -> tuple[float, list[dict]]:
+        k, per = SETTINGS.risk.swing_k, SETTINGS.costs.stock_slippage_bps / 1e4
+        liq = day[day["liquid"] & day["mu5"].notna() & day["open_px"].notna()]
+        px = day["open_px"].droplevel("date")
+        closed, total = [], 0.0
+        if len(liq) >= 4 * k:
+            order = liq["mu5"].droplevel("date").sort_values(ascending=False, kind="mergesort").index
+            score, keep = liq["mu5"].droplevel("date"), max(k, int(len(liq) * SETTINGS.risk.swing_keep))
+            for sgn, names in ((1, list(order)), (-1, list(order[::-1]))):
+                held, ok = self.side[sgn], set(names[:keep])
+                for tk in [t for t in held if t not in ok]:
+                    e = held.pop(tk)
+                    out = px.get(tk)
+                    out = float(out) if pd.notna(out) else e["last"]
+                    r = sgn * (out / e["entry"] - 1) - 2 * per
+                    closed.append(dict(date=e["date"], ticker=tk, side="LONG" if sgn > 0 else "SHORT", strategy="swing_5d", conf=None,
+                                       ev=e["ev"], strike=None, entry=round(e["entry"], 2), ret=round(r, 5), risk_frac=round(1 / k, 4),
+                                       stock_move=round(out / e["entry"] - 1, 4), hit=int(r > 0), earnings=0, closed=str(date.date())))
+                    total -= per / k
+                for tk in names:
+                    if len(held) >= k:
+                        break
+                    if tk not in held:
+                        p = float(px[tk])
+                        held[tk] = dict(date=str(date.date()), entry=p, last=p, ev=round(float(score[tk]), 4))
+                        total -= per / k
+        mv = self.move.xs(date, level="date")
+        for sgn, held in self.side.items():
+            for tk, e in held.items():
+                m = mv.get(tk)
+                if pd.notna(m):
+                    total += sgn * float(m) / k
+                    if pd.notna(px.get(tk)):
+                        e["last"] = float(px[tk]) * (1 + float(m))
+        return total, closed
+
+
 def simulate(sig: pd.DataFrame, straddles: bool = True) -> dict:
     """straddles=False when IV is estimated: a straddle's edge is (realised move - implied move), and
     an estimated implied move makes that number an artefact of the estimate, not a measurement."""
     r = SETTINGS.risk
     eq_o = eq_s = eq_e = eq_w = r.starting_capital
-    swing_queue: list[float] = []
+    swing = SwingBook(sig) if "mu5" in sig else None
     curve, trades = [], []
     stress = 1.0
     for date, day in sig.groupby(level="date"):
@@ -288,29 +337,11 @@ def simulate(sig: pd.DataFrame, straddles: bool = True) -> dict:
                                    pnl=round(float(eq_e * f * max(rr, -1)), 2),
                                    stock_move=None, hit=int(rr > 0), earnings=1,
                                    implied_move=round(float(im), 4), hist_move=round(float(hm), 4)))
-        # 5-session swing book: a new sleeve each day (top-k long / bottom-k short by the 5-day model),
-        # each sleeve gets 1/5 of capital at 1x long + 1x short, booked when it closes (4 sessions later)
-        if "mu5" in day:
-            liq5 = day[day["liquid"] & day["mu5"].notna() & day["r_fwd5"].notna()]
-            k5 = r.swing_k
-            if len(liq5) >= 4 * k5:
-                lg, sh = liq5.nlargest(k5, "mu5"), liq5.nsmallest(k5, "mu5")
-                cost = 2 * SETTINGS.costs.stock_slippage_bps / 1e4
-                sleeve = (np.expm1(lg["r_fwd5"]).mean() - cost) - (np.expm1(sh["r_fwd5"]).mean() + cost)
-                swing_queue.append(sleeve / 5.0)
-                for side, grp in (("LONG", lg), ("SHORT", sh)):
-                    for (dt, tk), row in zip(grp.index, grp.itertuples()):
-                        sgn = 1 if side == "LONG" else -1
-                        rr = sgn * float(np.expm1(row.r_fwd5)) - cost
-                        trades.append(dict(date=str(dt.date()), ticker=tk, side=side, strategy="swing_5d", conf=None,
-                                           ev=round(float(row.mu5), 4), strike=None, entry=round(float(row.open_px), 2),
-                                           ret=round(rr, 5), risk_frac=round(1 / (5 * k5), 4),
-                                           pnl=round(eq_w * rr / (5 * k5), 2), stock_move=round(float(row.r_fwd5), 4),
-                                           hit=int(rr > 0), earnings=_i(row.is_earnings)))
-            else:
-                swing_queue.append(0.0)
-            if len(swing_queue) > 4:
-                eq_w *= 1 + swing_queue.pop(0)
+        # swing book: hold the strongest and weakest names, changing one only when its rank has clearly moved
+        if swing is not None:
+            ret, closed = swing.step(date, day)
+            eq_w *= 1 + ret
+            trades += [dict(t, pnl=round(eq_w * t["risk_frac"] * t["ret"], 2)) for t in closed]
         day_ret_o = pnl_o / eq_o
         eq_o += pnl_o
         eq_s += pnl_s

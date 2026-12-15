@@ -11,7 +11,7 @@ import { compact, MONTHS, num, pct, tone, usd } from "../lib/format";
 import type { Ablation, Backtest as BT, Research } from "../lib/types";
 
 const STRATS = {
-  swing_5d: { col: "swing", name: "Swing 5-day long/short", color: "var(--color-up)", desc: "Each day buy the 25 strongest and short the 25 weakest liquid names by the 5-session model; hold 5 sessions. 1× long, 1× short." },
+  swing_5d: { col: "swing", name: "Swing long/short", color: "var(--color-up)", desc: "Own the 25 strongest and short the 25 weakest liquid names by the swing score. A name is kept until it leaves the best (or worst) quarter of the list, which keeps trading costs low. 1× long, 1× short." },
   stock_daytrade: { col: "stock", name: "Day-trade long/short", color: "var(--color-sky)", desc: "Each day long the 25 strongest and short the 25 weakest by the 1-day model, open to close. 1× long, 1× short." },
   options_daytrade: { col: "options", name: "Options day trade", color: "var(--color-accent)", desc: "Weekly calls/puts bought at the open, sold at the close. Quarter-Kelly, ≤2% premium per trade, ≤8% per day." },
   earnings_straddle: { col: "straddle", name: "Earnings straddle", color: "var(--color-amber)", desc: "Buy the straddle at the close before a report when the ticker's own history of moves beats the implied move by 15%+." },
@@ -53,7 +53,7 @@ export default function Performance() {
           </tr></thead>
           <tbody>{(Object.keys(STRATS) as K[]).filter((x) => data.strategies[x]).map((x) => {
             const r = data.strategies[x]; const d = r.robustness?.dsr; const traded = (r.trades ?? 0) > 0;
-            const verdict = !traded ? { c: "ink" as const, t: "Not tested yet" } : d != null && d >= 0.95 ? { c: "up" as const, t: "Works" }
+            const verdict = !traded ? { c: "ink" as const, t: x === "options_daytrade" ? "No trade qualified" : "Not tested yet" } : d != null && d >= 0.95 ? { c: "up" as const, t: "Works" }
               : r.cagr > 0 && d != null && d >= 0.5 ? { c: "amber" as const, t: "Promising" } : r.cagr > 0 ? { c: "amber" as const, t: "Unproven" } : { c: "down" as const, t: "Loses money" };
             return (
               <tr key={x} onClick={() => setK(x)} className={clsx("cursor-pointer border-t border-ink-700 hover:bg-ink-800", k === x && "bg-ink-800")}>
@@ -68,6 +68,7 @@ export default function Performance() {
         </table>
       </section>
       <p className="mb-4 mt-2 text-[13px] text-ink-400">Click a strategy to see its detail below.</p>
+      {data.holds && <HoldsCard h={data.holds} />}
 
       {!!data.data_notes?.length && (
         <details className="mb-4">
@@ -135,7 +136,7 @@ export default function Performance() {
                 <XAxis dataKey="date" tickLine={false} axisLine={false} minTickGap={80} />
                 <YAxis scale="log" domain={["auto", "auto"]} tickFormatter={(v) => compact(v, "$")} tickLine={false} axisLine={false} width={52} />
                 <Tooltip {...chartTooltip} formatter={(v: number, n: string) => [usd(v), n]} />
-                <Line dataKey="swing" stroke="var(--color-up)" dot={false} strokeWidth={1.6} name="Swing 5d" />
+                <Line dataKey="swing" stroke="var(--color-up)" dot={false} strokeWidth={1.6} name="Swing" />
                 <Line dataKey="stock" stroke="var(--color-sky)" dot={false} strokeWidth={1.6} name="Day L/S" />
                 <Line dataKey="options" stroke="var(--color-accent)" dot={false} strokeWidth={1.6} name="Options" />
                 <Line dataKey="straddle" stroke="var(--color-amber)" dot={false} strokeWidth={1.6} name="Straddles" />
@@ -253,6 +254,48 @@ export default function Performance() {
       </Card>
       </details>
     </div>
+  );
+}
+
+const HOLD_NAME: Record<number, string> = { 1: "1 day (open to close)", 5: "1 week", 10: "2 weeks", 21: "1 month" };
+
+function HoldsCard({ h }: { h: NonNullable<BT["holds"]> }) {
+  return (
+    <section className="card mb-4 overflow-hidden">
+      <div className="px-5 pt-4">
+        <h2 className="text-[16px] font-semibold text-ink-100">How accurate is it at each holding period?</h2>
+        <p className="mt-1 max-w-[86ch] text-[13.5px] text-ink-400">
+          Each year was scored by a model trained only on earlier years, with prices back to 2005. The 25 highest-ranked of the 600 most traded stocks
+          are compared with the average stock over the same days. Being right slightly more than half the time is normal for this kind of model.
+        </p>
+      </div>
+      <div className="overflow-x-auto">
+        <table className="mt-3 w-full text-[14px]">
+          <thead><tr className="text-left text-[13.5px] text-ink-400">
+            <th className="px-5 py-2 font-medium">Hold</th>
+            <th className="px-3 text-right font-medium">Top picks that beat the market</th>
+            <th className="px-3 text-right font-medium">Any stock</th>
+            <th className="px-3 text-right font-medium">Gain over the market, per hold</th>
+            <th className="px-3 text-right font-medium" title="After 0.10% for buying and selling">After costs</th>
+            <th className="px-3 text-right font-medium" title="Rank correlation between the score and what happened, with sector, size, volatility and market sensitivity removed. 0 is chance; 0.01 to 0.04 is typical of good models.">Ranking score</th>
+            <th className="px-5 text-right font-medium">Years above zero</th>
+          </tr></thead>
+          <tbody>{h.holds.map((r) => (
+            <tr key={r.days} className="border-t border-ink-700">
+              <td className="px-5 py-2.5 font-semibold text-ink-100">{HOLD_NAME[r.days] ?? `${r.days} sessions`}</td>
+              <td className="num px-3 text-right">{pct(r.top_beat, 1, false)}</td>
+              <td className="num px-3 text-right text-ink-400">{pct(r.any_beat, 1, false)}</td>
+              <td className={clsx("num px-3 text-right", tone(r.top_excess))}>{pct(r.top_excess, 2)}</td>
+              <td className={clsx("num px-3 text-right", tone(r.top_excess_net))}>{pct(r.top_excess_net, 2)}</td>
+              <td className="num px-3 text-right">{num(r.ic, 3)}</td>
+              <td className="num px-5 text-right">{r.years.filter((y) => y.ic > 0).length} of {r.years.length}</td>
+            </tr>))}</tbody>
+        </table>
+      </div>
+      <p className="px-5 pb-4 pt-2 text-[13px] text-ink-400">
+        {h.holds[0] && `${h.holds[0].start} to ${h.holds[0].end}. `}The stock list is today's listed companies, so failed companies are missing and real results would be somewhat lower.
+      </p>
+    </section>
   );
 }
 

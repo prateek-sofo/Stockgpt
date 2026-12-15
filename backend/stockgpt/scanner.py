@@ -79,6 +79,10 @@ def _label(f: str) -> str:
 def reasons(model: HierarchicalModel, rows: pd.DataFrame, top: int = 4) -> list[list[dict]]:
     """Per-row drivers of the tree model's prediction (LightGBM SHAP contributions, averaged over seeds).
     push > 0 moves the prediction toward 'beats the market', < 0 toward 'lags the market'."""
+    from .horizon import reasons_for
+    known = reasons_for(rows.index)                   # the long-history model's own reasons for the session it scored
+    if known is not None:
+        return [k[:top] for k in known]
     X = rows[model.features].astype(np.float32)
     models = getattr(model, "gbms", None) or [model.gbm]
     contrib = np.mean([m.predict(X, pred_contrib=True)[:, :-1] for m in models], axis=0)
@@ -121,7 +125,7 @@ def market_betas(prices: pd.DataFrame, scan_date, window: int = 60) -> pd.Series
 def week_ahead(liq: pd.DataFrame, today: pd.DataFrame, preds: pd.DataFrame, meta: pd.DataFrame, scan_date,
                headlines, n: int = 10) -> dict | None:
     """The 5-session model: buy at the open of scan_date, sell at the close four sessions later, against the
-    average stock. Same features as the daily model, its own LightGBM head (mu5, trained on z5_x)."""
+    average stock. Ranked by the swing score (mu5) of the long-history model, horizon.py."""
     if "mu5" not in preds:
         return None
     from .sessions import SESSION

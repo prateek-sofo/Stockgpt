@@ -35,9 +35,9 @@ export function WeekAheadCard({ week, cagr }: { week: Week; cagr?: number | null
         <span className="t-small">buy at the open {day(week.buy_on)} · sell at the close {day(week.sell_on)}</span>
       </div>
       <p className="mt-1 max-w-[86ch] text-[13.5px] text-ink-400">
-        A separate model trained on the 5-session move against the average stock, ranking {week.scored.toLocaleString()} tradable stocks.
+        Ranked by the swing score (holds of one week to one month, trained on prices since 2005), among {week.scored.toLocaleString()} tradable stocks.
         The estimate is relative to the market, not a price target.
-        {cagr != null && ` Backtest of this 5-day book: ${pct(cagr, 0)} a year after costs.`}
+        {cagr != null && ` Backtest of the swing book built on this score: ${pct(cagr, 0)} a year after costs.`}
       </p>
       <div className="mt-4 grid grid-cols-1 gap-x-10 gap-y-6 xl:grid-cols-2">
         <Rows title="Buy for the week" tone="up" items={week.longs} />

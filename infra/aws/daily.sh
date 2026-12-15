@@ -25,6 +25,11 @@ fetch_sec() {   # SEC bulk files: one request each (fair-access friendly)
   sleep 1; curl -fsS -A "$UA" -o "$SEC/companyfacts.zip" https://www.sec.gov/Archives/edgar/daily-index/xbrl/companyfacts.zip
   sleep 1; curl -fsS -A "$UA" -o "$SEC/submissions.zip"  https://www.sec.gov/Archives/edgar/daily-index/bulkdata/submissions.zip
   $PY -m stockgpt.sources.sec
+  $PY -m stockgpt.sources.events           # filings with their publication time, read by the ranking model
+}
+fetch_events() {   # the same filings file, refreshed after the close so yesterday's reports are in (one request a day)
+  curl -fsS -A "$UA" -o "$SEC/submissions.new" https://www.sec.gov/Archives/edgar/daily-index/bulkdata/submissions.zip \
+    && mv "$SEC/submissions.new" "$SEC/submissions.zip" && $PY -m stockgpt.sources.events
 }
 
 if [[ $MODE == close ]]; then $PY -m stockgpt.sources.snapshots close; exit 0; fi
@@ -54,6 +59,14 @@ $PY -m stockgpt.sources.sofo_finance || true                 # financials, filin
 $PY -m stockgpt.sources.macro --start 2017-01-01 --no-gdelt   # policy uncertainty, geopolitics, rates, markets
 if [[ $MODE == scan ]]; then $PY -m stockgpt.sources.snapshots premarket; fi
 $PY -m stockgpt.sources.assemble --start 2019-01-01
+# the ranking model trained on prices since 2005 (horizon.py). Sundays it is tested year by year and refitted;
+# after each close it scores the next session, and the morning run reuses that. If it fails, the scan still
+# runs on the older model and says so.
+HIST=$STOCKGPT_DATA_DIR/prices_history.parquet
+[[ -s $HIST ]] || aws s3 cp --only-show-errors "s3://$STOCKGPT_BUCKET/data/prices_history.parquet" "$HIST" || echo "WARNING: price history not downloaded"
+if [[ $MODE == scan && $(TZ=America/New_York date +%H%M) -ge 1615 || ! -s $STOCKGPT_DATA_DIR/events.parquet ]]; then
+  fetch_events || echo "WARNING: company filings not refreshed"; fi
+$PY -m stockgpt.horizon "$MODE" || echo "WARNING: the ranking model did not run; today's picks use the older one"
 export STOCKGPT_RETRAIN_DAYS=63
 if [[ $MODE == full ]]; then $PY -m stockgpt.pipeline; else $PY -m stockgpt.pipeline --scan; fi
 $PY -m stockgpt.sources.street --picks || echo "analyst and insider data not refreshed"   # for the stocks on the Picks page

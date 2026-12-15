@@ -24,11 +24,12 @@ R=us-east-2
 out() { aws cloudformation describe-stacks --region $R --stack-name $STACK --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue" --output text; }
 
 on_box() {  # run a local shell script on the box through SSM and print its output
-  local id cmd status script
+  local id cmd status script f
+  f=/tmp/sg-step-$$-$RANDOM.sh           # one file per call: a release must not overwrite the script of a scan still running
   id=$(out BoxId)
   script=$(base64 <"$1" | tr -d '\n')
   cmd=$(aws ssm send-command --region $R --instance-ids "$id" --document-name AWS-RunShellScript --timeout-seconds "${2:-1800}" \
-    --parameters "commands=[\"echo $script | base64 -d > /tmp/sg-step.sh && bash /tmp/sg-step.sh; rc=\$?; rm -f /tmp/sg-step.sh; exit \$rc\"]" \
+    --parameters "commands=[\"echo $script | base64 -d > $f && bash $f; rc=\$?; rm -f $f; exit \$rc\"]" \
     --query Command.CommandId --output text)
   for _ in $(seq 1 720); do
     status=$(aws ssm get-command-invocation --region $R --command-id "$cmd" --instance-id "$id" --query Status --output text 2>/dev/null || true)

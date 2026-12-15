@@ -100,6 +100,12 @@ class HierarchicalModel:
         models = getattr(self, "gbms", None) or [self.gbm]
         mu_gbm = np.mean([m.predict(X) for m in models], axis=0)
         mu = (1 - GBM_WEIGHT) * mu_lin + GBM_WEIGHT * mu_gbm
+        # ranking scores from the long-history model (horizon.py) wherever it has scored the day; the models
+        # fitted above remain the fallback, and still supply the size of the expected move
+        from ..horizon import lookup
+        new = lookup(df.index) if isinstance(df.index, pd.MultiIndex) else None
+        if new is not None:
+            mu = np.where(new["mu"].notna(), new["mu"], mu)
         from ..learn import adjust                     # the learning loop's promoted corrections (learn.policy.json)
         mu = adjust(df, mu)
         absz = np.clip(self.mag.predict(X), 0.3, 8)
@@ -110,6 +116,8 @@ class HierarchicalModel:
                             "p_cal": np.clip(p_cal, 0.02, 0.98), "exp_absz": absz}, index=df.index)
         if getattr(self, "gbm5", None) is not None:
             out["mu5"] = self.gbm5.predict(X)
+        if new is not None:
+            out["mu5"] = np.where(new["mu5"].notna(), new["mu5"], out["mu5"] if "mu5" in out else np.nan)
         return out
 
     # ------------------------------------------------------------ explain

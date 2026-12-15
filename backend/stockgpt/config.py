@@ -63,7 +63,8 @@ class RiskConfig:
     stock_selection: str = "rank"               # "rank": long top-k / short bottom-k; "threshold": prob + EV gates
     beta_neutral: bool = os.getenv("STOCKGPT_BETA_NEUTRAL", "1") == "1"   # rank on the score with market sensitivity removed
     rank_k: int = 25
-    swing_k: int = 25                           # 5-session book: long top-k / short bottom-k, one sleeve a day
+    swing_k: int = 25                           # swing book: long top-k / short bottom-k
+    swing_keep: float = 0.25                    # a held name is replaced only once it leaves the best (worst) quarter
     stock_leverage: float = 2.0                 # gross intraday exposure for stock day trades
     daily_loss_stop: float = 0.05               # stop trading the day after -5% day
 

@@ -106,6 +106,10 @@ if [[ $MODE != tracker ]]; then
   step "model"
   $PY -m stockgpt.sources.snapshots premarket || true
   $PY -m stockgpt.sources.assemble --start 2019-01-01
+  if [[ -s $RAW/prices_history.parquet ]]; then
+    step "ranking model (prices since 2005)"
+    $PY -m stockgpt.horizon "$([[ $MODE == full ]] && echo full || echo scan)" || echo "the ranking model did not run; the older one is used"
+  fi
   export STOCKGPT_RETRAIN_DAYS=63
   if [[ $MODE == full || ! -s $ART/backtest.json ]]; then $PY -m stockgpt.indexfunds; $PY -m stockgpt.pipeline
   else $PY -m stockgpt.pipeline --scan; fi

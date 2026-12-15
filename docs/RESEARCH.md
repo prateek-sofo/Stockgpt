@@ -168,3 +168,46 @@ liquid set; the rest are scored and graded.
 Sofo World; stamps each item with a live price; marks it 30 and 60 minutes later and at the close; and
 keeps a scorecard for three rules (follow the move so far, follow the tone, take the scan's side). It is
 a test bench, not a strategy.
+
+## 9. A new ranking model for holds of a day to a month (Dec 15, 2026)
+
+**What was wrong.** On 2020 to 2023 the live one-day score had a rank correlation of 0.004 (t 1.5) with
+returns once sector, size, volatility and market sensitivity were taken out, and the five-day score -0.005.
+The five-day model mostly bought calm stocks and shorted jumpy ones. The 8-K features adopted in section 8
+had also never reached the live model: the server job did not build `events.parquet`, and the feature code
+skips a missing file without a word.
+
+**What replaced it** (`horizon.py`). Prices from 2005 in place of 2019; 47 published signals as daily ranks
+among the 600 most traded stocks; targets over 1, 5, 10 and 21 sessions with sector, market sensitivity,
+volatility and size removed by a daily regression, then ranked; half ridge, half boosted trees. `day` is the
+one-day model, `swing` the average of the four.
+
+**How it was chosen.** Signals and variants were compared on 2007 to 2023 only. The design and the rule for
+shipping it (above zero and above the live model) were fixed before 2024 to 2026 was scored.
+
+| Rank correlation x100, 2024 to Dec 11, 2026 | New | Live before |
+|---|---|---|
+| 1 session | 1.52 (t 4.0) | 0.85 (t 2.8) |
+| 5 sessions | 2.45 (t 3.4) | -0.02 |
+| 10 sessions | 2.30 (t 2.5) | -0.33 |
+| 21 sessions | 2.00 (t 1.7) | -0.78 |
+
+That window is not pristine: earlier work on this project had looked at it some 20 times, though not with
+this model. It was read again while tracking down a coding error: the first production version trained on raw
+returns, not their ranks, and scored 0.011 at one day. The fix restored the design already chosen.
+
+**The books, on the app's own rules** (tradable stocks, 3 bp a side, Jan 2020 to Dec 2026). The swing book
+now keeps a name until it leaves the best or worst quarter of the list; both columns use that rule.
+
+| | Old scores | New scores |
+|---|---|---|
+| Swing, total | -73% (Sharpe -0.35, worst drop -80%) | +125% (Sharpe 0.53, worst drop -46%) |
+| Swing by year, 2020 to 2026 | +4 -19 -12 -27 -34 -3 -21 | -1 -11 +11 +3 +23 +30 +40 |
+| Day trade, total | -38% | +48%, of which 2020 gave +96%; four of the last five years lost |
+| Options day trade | +37% on 50 trades | no trade passes the bar |
+
+**What this does not show.** The swing book's chance of being a real edge after 45 variants (deflated Sharpe)
+is 20%, against the usual bar of 95%. Buying the top 25 alone about breaks even after 10 bp: 50.2% of them beat
+the average stock over a week, against 48.9% of all stocks. A three-month version was tested and not adopted
+(0.9, t 0.5 on 2020 to 2023). The stock list is today's, so failed companies are missing. Results with 5 bp a
+side or more, or with the cost of borrowing shares to short, would be lower.

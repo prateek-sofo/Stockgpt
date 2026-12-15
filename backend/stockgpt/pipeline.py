@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 import numpy as np
 import pandas as pd
 
-from . import longterm
+from . import horizon, longterm
 from .accuracy import per_ticker as accuracy_per_ticker, summary as accuracy_summary
 from .backtest import (deflated_sharpe, build_signals, calibration, deciles, information_coefficient, monte_carlo,
                        monthly_returns, simulate, stats, walk_forward)
@@ -183,6 +183,32 @@ def score_all(model, core: set[str], days: int = 760) -> dict:
     return out
 
 
+def rescore(preds: pd.DataFrame, outcome: pd.Series) -> tuple[pd.DataFrame, float | None]:
+    """Put the long-history model's scores into a stored backtest made before they existed, and redo the
+    probabilities: each year's are scaled by how scores and outcomes related in earlier years only."""
+    from scipy.stats import norm
+    new = horizon.lookup(preds.index)
+    if new is None:
+        return preds, None
+    ok = new["mu"].notna().values
+    if np.allclose(preds["mu"].values[ok], new["mu"].values[ok], atol=1e-6):
+        return preds, None
+    preds = preds.copy()
+    preds.loc[ok, "mu"], preds.loc[ok, "mu5"] = new["mu"].values[ok], new["mu5"].values[ok]
+    mu, z = preds["mu"].values, outcome.reindex(preds.index).values
+    year, good = preds.index.get_level_values("date").year.values, np.isfinite(z)
+    slope = 1.0
+    s = preds["exp_absz"].values * np.sqrt(np.pi / 2)
+    preds["p_up"] = norm.cdf(mu / s)
+    for y in np.unique(year):
+        k = good & (year < y)
+        if k.sum() >= 2000:
+            slope = float(np.clip(np.dot(mu[k], z[k]) / np.dot(mu[k], mu[k]), 0.0, 2.0))
+        r = year == y
+        preds.loc[r, "p_cal"] = np.clip(norm.cdf(slope * mu[r] / s[r]), 0.02, 0.98)
+    return preds, slope
+
+
 def final_model(panel, features, cal_slope, max_rows: int = 3_000_000):
     last = panel.index.get_level_values("date").max()
     # the training target must travel with the features: without it the model silently fell back to the
@@ -302,6 +328,13 @@ def run(scan_only: bool = False, reuse: bool = False):
         log(f"last close {pd.Timestamp(last).date()}; scanning for {pd.Timestamp(tables['prices']['date'].max()).date()}")
     panel = build_panel(tables)
     feats = feature_columns(panel)
+    if horizon.active():
+        scored = horizon.scores().index.get_level_values("date").max()
+        ahead = panel.index.get_level_values("date").max()
+        log(f"ranking scores: long-history model through {scored.date()}"
+            + ("" if scored >= ahead else f". WARNING: {ahead.date()} is not scored, so today's picks use the older model"))
+    else:
+        log("ranking scores: older model (run `python -m stockgpt.horizon full` for the long-history one)")
     from . import learn
     pol = learn.policy()
     if pol["drop_features"]:
@@ -316,6 +349,11 @@ def run(scan_only: bool = False, reuse: bool = False):
         cal = json.loads(bt_json.read_text())["model"]["cal_slope"] if bt_json.exists() else 0.5
         if reuse and preds.index.nlevels == 2:
             preds = preds[preds.index.isin(panel.index)]
+        preds, slope = rescore(preds, panel[SETTINGS.model.target])
+        if slope is not None:
+            cal = slope
+            preds.to_parquet(bt_path)
+            log(f"stored backtest rescored with the long-history model (calibration {cal:.2f})")
     else:
         log("walk-forward backtest")
         preds, info = walk_forward(panel, feats, progress=lambda a, b: log(f"  block {a}/{b}") if a % 5 == 0 else None)
@@ -333,7 +371,7 @@ def run(scan_only: bool = False, reuse: bool = False):
 
     if not scan_only:
         strat = {}
-        TRIALS = 20          # strategy / model variants tried on this data so far (ablation + research + sizing)
+        TRIALS = 45          # strategy / model variants tried on this data so far (ablation + research + sizing)
         for col, key in (("swing", "swing_5d"), ("stock", "stock_daytrade"), ("options", "options_daytrade"),
                          ("straddle", "earnings_straddle")):
             if col not in curve:
@@ -346,12 +384,14 @@ def run(scan_only: bool = False, reuse: bool = False):
         top_tickers = (sig[sig["liquid"] & sig["z_oc"].notna()].groupby(level="ticker")
                        .apply(lambda g: g["mu"].corr(g["z_oc"], method="spearman") if len(g) >= 60 else np.nan)
                        .dropna().sort_values())
+        hz = horizon.report()
         _write("backtest.json", dict(
+            holds=hz,
             period=dict(start=curve["date"].iloc[0], end=curve["date"].iloc[-1], days=len(curve)),
             strategies=strat, curve=curve.to_dict("records"),
             signal=dict(ic=information_coefficient(sig), calibration=calibration(sig), deciles=deciles(sig)),
             montecarlo=mc, longterm=lt,
-            model=dict(cal_slope=cal, importances=model.importances(), coefficients=model.coefficients(),
+            model=dict(cal_slope=cal, importances=hz["importances"] if hz else model.importances(), coefficients=model.coefficients(),
                        features=len(feats)),
             ticker_ic=dict(best=[dict(ticker=k, ic=float(v)) for k, v in top_tickers.tail(10)[::-1].items()],
                            worst=[dict(ticker=k, ic=float(v)) for k, v in top_tickers.head(10).items()],
@@ -385,6 +425,8 @@ def run(scan_only: bool = False, reuse: bool = False):
         except MemoryError:
             log("  skipped: not enough memory")
     brief["made_at"] = pd.Timestamp.now(tz="UTC").isoformat(timespec="seconds")      # when this scan was produced
+    brief["ranking_model"] = (horizon.VERSION if horizon.active() and horizon.scores().index.get_level_values("date").max()
+                              >= pd.Timestamp(brief["scan_date"]) else "base")
     _write("brief.json", brief)
     try:                                                   # the learning loop's record of this prediction
         sd = pd.Timestamp(brief["scan_date"])
