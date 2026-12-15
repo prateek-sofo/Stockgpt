@@ -19,6 +19,9 @@ export function clearCache() {
   cache.clear();
 }
 
+/** What the API answers while a results file has not been built yet (api.py, _load). */
+export const NOT_READY = "not available yet";
+
 export function useApi<T>(path: string | null) {
   const [data, setData] = useState<T | null>(path && cache.has(path) ? (cache.get(path) as T) : null);
   const [error, setError] = useState<string | null>(null);
@@ -27,11 +30,19 @@ export function useApi<T>(path: string | null) {
     let live = true;
     setError(null);
     if (!cache.has(path)) setData(null);
-    getJSON<T>(path)
-      .then((d) => live && setData(d))
-      .catch((e) => live && setError(String(e.message ?? e)));
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const load = () => getJSON<T>(path)
+      .then((d) => { if (live) { setData(d); setError(null); } })
+      .catch((e) => {
+        if (!live) return;
+        const msg = String(e.message ?? e);
+        setError(msg);
+        if (msg === NOT_READY) timer = setTimeout(load, 20000);   // being built: look again, so the page fills in by itself
+      });
+    load();
     return () => {
       live = false;
+      clearTimeout(timer);
     };
   }, [path]);
   return { data, error };

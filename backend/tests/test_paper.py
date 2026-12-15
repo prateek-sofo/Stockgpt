@@ -187,3 +187,17 @@ def test_desk_meets_only_when_due(monkeypatch):
     assert not desk.due(acct, open_, fresh=False)                 # met half an hour ago
     monkeypatch.setattr(desk, "enabled", lambda: False)
     assert not desk.due(acct, open_, fresh=True)
+
+
+def test_page_knows_the_desk_runs_in_another_process(acct, monkeypatch):
+    quotes = lambda syms: {}
+    monkeypatch.setattr(paper, "_now", lambda: _at(15, 16))
+    monkeypatch.setattr(desk, "enabled", lambda: False)
+    paper.step(_desk(), quotes, lambda *k: None, _at(15))
+    assert paper.view()["desk_on"] is False                        # no pass has ever had the key
+    monkeypatch.setattr(desk, "enabled", lambda: True)
+    paper.step(_desk(), quotes, lambda *k: None, _at(15, 16), meet=lambda b: dict(model="fake", reports={}, errors={}, decision=None, cost_usd=0))
+    monkeypatch.setattr(desk, "enabled", lambda: False)            # the web service: no key of its own
+    assert paper.view()["desk_on"] is True
+    monkeypatch.setattr(paper, "_now", lambda: _at(25))
+    assert paper.view()["desk_on"] is False                        # the loop has not run with the key for days

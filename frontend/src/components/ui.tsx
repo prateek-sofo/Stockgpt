@@ -1,5 +1,6 @@
 import clsx from "clsx";
 import type { ReactNode } from "react";
+import { NOT_READY } from "../lib/api";
 import { pct, tone } from "../lib/format";
 
 /** A section of a page. By default it is a heading over a hairline with its content below, no box:
@@ -125,11 +126,17 @@ export function Loading({ label = "Loading" }: { label?: string }) {
 }
 
 export function ErrorBox({ error }: { error: string }) {
+  if (error === NOT_READY) return (
+    <div className="card p-6 text-sm" role="status">
+      <div className="font-semibold text-ink-100">This page is being prepared</div>
+      <div className="mt-1 text-ink-300">Its numbers come from the next scan, which has not finished yet. The page fills in by itself when they are ready.</div>
+    </div>
+  );
   return (
     <div className="card border-down/40 p-6 text-sm">
       <div className="font-semibold text-down">Could not load data</div>
       <div className="mt-1 text-ink-300">{error}</div>
-      <div className="mt-3 text-ink-400">Build the artifacts with <code className="num text-ink-200">python -m stockgpt.pipeline</code> and start the API.</div>
+      <div className="mt-3 text-ink-400">Reload the page to try again. If you were away for a while, your sign-in may have run out.</div>
     </div>
   );
 }

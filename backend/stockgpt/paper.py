@@ -276,6 +276,8 @@ def step(trades: dict | None = None, quotes=None, option_quote=None, now: dateti
                 x.update(done=True, rule_exit="target" if px >= x["target"] else "stop" if px <= x["stop"] else "exit date", rule_time=now.isoformat(timespec="seconds"))
 
         # 1c. the AI desk meets: at each new scan, and through the day while the market is open
+        if desk.enabled():
+            a["desk_seen"] = now.isoformat(timespec="seconds")
         veto = {}
         if desk.due(a, now, bool(fresh)):
             veto = _meeting(a, ideas, today, now, stocks, option_quote, fresh, meet)
@@ -445,9 +447,14 @@ def notes(a: dict, ideas: dict, today: pd.Timestamp) -> list[dict]:
     return out
 
 
-def _desk_on() -> bool:
+def _desk_on(a: dict | None = None) -> bool:
+    """Whether the AI desk is running. The web service does not hold the AI key (the two-minute loop does), so it
+    goes by the last time a pass that had the key marked the account."""
     from . import desk
-    return desk.enabled()
+    if desk.enabled():
+        return True
+    seen = (a or {}).get("desk_seen")
+    return bool(seen) and (_now() - datetime.fromisoformat(seen)).total_seconds() < 4 * 86400   # longer than a holiday weekend
 
 
 def _score(a: dict) -> dict:
@@ -481,7 +488,7 @@ def view() -> dict:
                 realised=sum(c["pnl"] for c in a["closed"]), open_pnl=sum(p["pnl"] for p in pos), closed_n=len(a["closed"]), wins=len(wins),
                 plan=a["plan"], slots=a["slots"], by_strategy=by, positions=sorted(pos, key=lambda p: p["ret"]), closed=a["closed"][:60],
                 weeks=weeks(a), curve=a["equity"][-260:], notes=a.get("notes", []), events=a["events"][:80], roles=ROLES,
-                desk=a.get("desk"), desk_on=_desk_on(), meetings=a.get("meetings", [])[:20], desk_score=_score(a))
+                desk=a.get("desk"), desk_on=_desk_on(a), meetings=a.get("meetings", [])[:20], desk_score=_score(a))
 
 
 def stale(a: dict | None = None) -> bool:
