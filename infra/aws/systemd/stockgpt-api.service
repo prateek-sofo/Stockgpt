@@ -7,9 +7,27 @@ User=stockgpt
 WorkingDirectory=/srv/stockgpt/current/backend
 Environment=STOCKGPT_DATA_DIR=/srv/stockgpt/data/raw
 Environment=STOCKGPT_ARTIFACT_DIR=/srv/stockgpt/artifacts
-ExecStart=/srv/stockgpt/venv/bin/uvicorn stockgpt.api:app --host 127.0.0.1 --port 8000
+# Refresh button: only for requests the sign-in proxy marked with a verified email (see stockgpt/security.py).
+Environment=STOCKGPT_REFRESH=signed-in
+# Optional overrides (rate limits, a refresh token): one NAME=value per line; the file need not exist.
+EnvironmentFile=-/etc/stockgpt/api.env
+ExecStart=/srv/stockgpt/venv/bin/uvicorn stockgpt.api:app --host 127.0.0.1 --port 8000 --no-server-header --limit-concurrency 200 --timeout-keep-alive 10
 Restart=always
 Nice=5
+# Sandbox: the service can write only under /srv/stockgpt, gains no privileges, and sees no other users' files.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/srv/stockgpt
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+LockPersonality=yes
+CapabilityBoundingSet=
 
 [Install]
 WantedBy=multi-user.target

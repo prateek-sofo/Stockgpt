@@ -8,6 +8,8 @@
 #   deploy.sh release                 build the UI, upload the committed HEAD, install it on the box, start the API
 #   deploy.sh run [scan|full]         run the data refresh + pipeline now (first time: full, ~1-2 h)
 #   deploy.sh web                     https://stocks.thesofo.ai: sign-in client, certificate, sign-in check, CloudFront
+#   PUBLIC=1 deploy.sh web            the same, but anyone may read without signing in (read-only; refresh stays
+#                                     with the emails in users.txt, who sign in at /auth/login)
 #   deploy.sh seed DATA ARTIFACTS     copy data/raw and artifacts from the Mac to the box (skips the first full run)
 #   deploy.sh tunnel                 open the UI at http://localhost:8000 through SSM (no inbound ports)
 #   deploy.sh status
@@ -125,8 +127,8 @@ web() {
   grep -vE '^\s*(#|$)' "$HERE/users.txt" | python3 -c '
 import json, sys
 print(json.dumps({"host": sys.argv[1], "region": "us-east-1", "poolId": sys.argv[2], "clientId": sys.argv[3],
-  "authDomain": sys.argv[4], "emails": sys.stdin.read().split(), "api": ["/api/"], "title": "StockGPT"}))
-' "$HOST" "$pool" "$(cb stockgpt-auth ClientId)" "$auth" >"$build/config.json"
+  "authDomain": sys.argv[4], "emails": sys.stdin.read().split(), "api": ["/api/"], "title": "StockGPT", "public": sys.argv[5] == "1"}))
+' "$HOST" "$pool" "$(cb stockgpt-auth ClientId)" "$auth" "${PUBLIC:-0}" >"$build/config.json"
   (cd "$build" && zip -q fn.zip handler.mjs config.json)
   if aws lambda get-function --region us-east-1 --function-name $FN >/dev/null 2>&1; then
     aws lambda update-function-code --region us-east-1 --function-name $FN --zip-file "fileb://$build/fn.zip" >/dev/null
@@ -165,5 +167,5 @@ seed() {
 cmd=${1:-}; shift || true
 case $cmd in
   box) box ;; web) web ;; seed) seed "$@" ;; db) db "$@" ;; release) release ;; run) run "$@" ;; tunnel) tunnel ;; status) status ;;
-  *) sed -n 2,13p "$0"; exit 1 ;;
+  *) sed -n 2,15p "$0"; exit 1 ;;
 esac

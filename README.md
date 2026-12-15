@@ -51,6 +51,27 @@ Limits: the rule was chosen in December 2026 after studying these same years, so
 not an out-of-sample record. Eight start years is a short history and includes one long fall (2022). The universe is
 today's listed companies, so stocks that were delisted are missing, which flatters every figure in the table.
 
+## Security: what a public visitor can and cannot do
+
+The API is read-only for visitors. Every answer is a file the pipeline already built or a short-lived copy of
+a public quote; there are no accounts, no user input is stored, and no secret is held by the web process
+(keys live in SSM and are read only by the refresh job). The limits, all in `backend/stockgpt/security.py`
+and tested in `backend/tests/test_security.py`:
+
+| Risk | What stops it |
+|---|---|
+| Anyone starting the 20 to 40 minute refresh (cost, load) | `POST /api/run` is off unless `STOCKGPT_REFRESH` allows it: `off` (default), `signed-in` (the AWS service: only requests the sign-in proxy marked with a verified email), `open` (`scripts/local.sh`, bound to 127.0.0.1). The job's output is shown only to those who may start it. |
+| Reading files outside the results folder | Ticker, date and shard names are checked against a strict pattern, tickers must be on file, and the resolved path must stay inside the folder. |
+| Using the server as a relay to Yahoo, or filling its disk | Only tickers on file reach another site; calls to other sites have a per-minute and a parallel ceiling for the whole server, and past it the stored copy is served. Caches are bounded. |
+| Flooding | Per-address limits (240 requests a minute, 40 for live data; `STOCKGPT_RATE_PER_MIN`, `STOCKGPT_LIVE_PER_MIN`), URL and body size limits, a connection ceiling in uvicorn, and CloudFront keeps each answer for as long as its `Cache-Control` says. |
+| Script injection through a news or filing link | Links from data are rendered only if they are http(s); the page's Content-Security-Policy allows scripts from this site only, no inline script, no framing. |
+| Other sites reading the API from a browser | No CORS headers unless `STOCKGPT_CORS_ORIGINS` names an origin. |
+| A break-in through the web process | It runs as an unprivileged user in a systemd sandbox that can write only under `/srv/stockgpt`; the box accepts connections only from CloudFront, and nginx rejects requests without the origin secret. |
+
+`PUBLIC=1 infra/aws/deploy.sh web` opens the site to read without sign-in; without it, only the emails in
+`infra/aws/users.txt` get in. CI (`.github/workflows/ci.yml`) runs the tests, the build, `pip-audit` and
+`npm audit` on every push. To report a problem, open a GitHub security advisory on this repository.
+
 ## Run it locally (one command)
 
 ```bash

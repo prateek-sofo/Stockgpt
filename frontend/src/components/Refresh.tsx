@@ -20,7 +20,7 @@ export function RefreshButton({ onDone }: { onDone: () => void }) {
     }, 10000);
     return () => clearInterval(id);
   }, [st?.running]);
-  if (STATIC) return null;
+  if (STATIC || !st?.allowed) return null;      // only people allowed to start a refresh see the button
   const start = async () => {
     setErr(null);
     const r = await fetch("/api/run?mode=scan", { method: "POST", headers: { "X-StockGPT": "refresh" } });

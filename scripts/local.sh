@@ -53,4 +53,5 @@ case $MODE in
 esac
 [[ $MODE == demo ]] && export STOCKGPT_DATA_DIR="$ROOT/data/demo-empty"
 echo; echo "StockGPT is up: http://localhost:$PORT   (Ctrl-C to stop)"
-exec uvicorn stockgpt.api:app --port "$PORT"
+# On your own machine (bound to 127.0.0.1 only) the Refresh button is yours to use.
+STOCKGPT_REFRESH=${STOCKGPT_REFRESH:-open} exec uvicorn stockgpt.api:app --host 127.0.0.1 --port "$PORT"

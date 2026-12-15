@@ -131,7 +131,11 @@ function logout() {
   return respond(302, { Location: `${C.authDomain}/logout?${q}` }, [cookie(SESSION, "", "/", 0)]);
 }
 
-const IDENTITY = ["x-sofo-email", "x-forwarded-email", "authorization"];
+const IDENTITY = ["x-sofo-email", "x-forwarded-email", "authorization", "x-stockgpt-token"];
+// Public mode (config.public, set by `PUBLIC=1 deploy.sh web`): anyone may read; nobody who is not signed in
+// with an allowed email may change anything. A visitor is passed on as "anonymous", which is not an email, so
+// the API gives it no rights. Sign-in stays at /auth/login for the people in users.txt.
+const READ = new Set(["GET", "HEAD"]);
 
 export async function handler(event) {
   const request = event.Records[0].cf.request;
@@ -140,11 +144,21 @@ export async function handler(event) {
   const jar = cookies(request);
   if (request.uri === "/auth/callback") return finishLogin(request, jar);
   if (request.uri === "/auth/logout") return logout();
+  if (request.uri === "/auth/login") return startLogin();
   const claims = await verifyToken(jar[SESSION]);
   if (isAllowed(claims)) {
     delete request.headers.cookie;
     request.headers["x-sofo-email"] = [{ key: "X-Sofo-Email", value: claims.email.toLowerCase() }];
     // The page is a single-page app: any path that is not the API or a file is its index.html.
+    if (!isApi(request.uri) && !FILE.test(request.uri)) request.uri = "/index.html";
+    return request;
+  }
+  if (C.public) {
+    if (!READ.has(request.method)) {
+      return respond(403, { "Content-Type": "application/json" }, [], JSON.stringify({ detail: "read only" }));
+    }
+    delete request.headers.cookie;
+    request.headers["x-sofo-email"] = [{ key: "X-Sofo-Email", value: "anonymous" }];
     if (!isApi(request.uri) && !FILE.test(request.uri)) request.uri = "/index.html";
     return request;
   }

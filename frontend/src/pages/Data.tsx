@@ -29,10 +29,11 @@ export default function Data() {
   if (!data) return <Loading />;
   const run = async (mode: "scan" | "full") => {
     setMsg(`Running ${mode}…`);
-    await fetch(`/api/run?mode=${mode}`, { method: "POST" });
+    const r = await fetch(`/api/run?mode=${mode}`, { method: "POST", headers: { "X-StockGPT": "refresh" } });
+    if (!r.ok) { setMsg("Refresh is not available here."); return; }
     const poll = setInterval(async () => {
       const s = await (await fetch("/api/run")).json();
-      if (!s.running) { clearInterval(poll); clearCache(); setMsg(`Done. ${s.log.split("\n").filter(Boolean).slice(-1)[0] ?? ""}`); }
+      if (!s.running) { clearInterval(poll); clearCache(); setMsg(`Done. ${(s.log ?? "").split("\n").filter(Boolean).slice(-1)[0] ?? ""}`); }
     }, 3000);
   };
   return (

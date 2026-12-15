@@ -22,6 +22,8 @@ CHART = "https://query1.finance.yahoo.com/v8/finance/chart/{}"
 UA = {"User-Agent": "StockGPT research"}
 QUOTE_TTL, CHAIN_TTL = 30.0, 120.0
 _cache: dict[tuple, tuple[float, object]] = {}
+MAX_CACHE = 4000        # entries; the oldest are dropped past this, so request parameters cannot grow memory without limit
+budget = None           # set by the API: a security.Outbound that says whether another call to Yahoo may be made now
 _client: httpx.Client | None = None
 
 
@@ -38,8 +40,15 @@ def _cached(key: tuple, ttl: float, make):
     hit = _cache.get(key)
     if hit and time.time() - hit[0] < ttl:
         return hit[1]
-    val = make()
+    if budget is None:
+        val = make()
+    else:
+        with budget.slot() as ok:                      # budget spent: fall back to the last value
+            val = make() if ok else None
     if val is not None:
+        if len(_cache) >= MAX_CACHE:
+            for k in sorted(_cache, key=lambda k: _cache[k][0])[: MAX_CACHE // 10]:
+                _cache.pop(k, None)
         _cache[key] = (time.time(), val)
         return val
     return hit[1] if hit else None

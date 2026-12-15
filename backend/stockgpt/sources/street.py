@@ -174,6 +174,15 @@ def fetch(symbol: str) -> dict:
                 analysts=_analysts(t, info), insiders=_insiders(t), holders=_holders(t, info), facts=_facts(t, info))
 
 
+def fresh(symbol: str, max_age_h: float = TTL_H) -> bool:
+    """True when the stored copy is recent enough that get() would not call Yahoo."""
+    f = DIR / f"{symbol.upper()}.json"
+    try:
+        return (time.time() - f.stat().st_mtime) < max_age_h * 3600
+    except OSError:
+        return False
+
+
 def get(symbol: str, max_age_h: float = TTL_H, offline: bool = False) -> dict | None:
     """The stored copy if it is fresh; otherwise fetch and store. If the fetch fails, the stored copy
     (with its own date) is returned instead of nothing."""

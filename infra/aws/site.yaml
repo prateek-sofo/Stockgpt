@@ -8,6 +8,25 @@ Parameters:
   EdgeFunctionVersionArn: {Type: String}
   OriginSecret: {Type: String, NoEcho: true}
 Resources:
+  # Answers are the same for every visitor, so the CDN may keep each one for as long as the API says
+  # (Cache-Control: 60 s for built files, 15 s for live quotes, never for the refresh status). A burst of
+  # visitors then reaches the one server as a trickle. Nothing is kept unless the API says so (DefaultTTL 0).
+  # The sign-in check runs before the cache on every request.
+  Cache:
+    Type: AWS::CloudFront::CachePolicy
+    Properties:
+      CachePolicyConfig:
+        Name: stockgpt-origin-says
+        Comment: Keep answers only as long as the origin's Cache-Control allows; query string is part of the key
+        MinTTL: 0
+        DefaultTTL: 0
+        MaxTTL: 300
+        ParametersInCacheKeyAndForwardedToOrigin:
+          CookiesConfig: {CookieBehavior: none}
+          HeadersConfig: {HeaderBehavior: none}
+          QueryStringsConfig: {QueryStringBehavior: all}
+          EnableAcceptEncodingGzip: true
+          EnableAcceptEncodingBrotli: true
   Distribution:
     Type: AWS::CloudFront::Distribution
     Properties:
@@ -26,8 +45,9 @@ Resources:
         DefaultCacheBehavior:
           TargetOriginId: box
           ViewerProtocolPolicy: redirect-to-https
-          AllowedMethods: [GET, HEAD, OPTIONS, PUT, POST, PATCH, DELETE]
-          CachePolicyId: 4135ea2d-6df8-44a3-9df3-4b5a84be39ad  # managed CachingDisabled
+          AllowedMethods: [GET, HEAD, OPTIONS, PUT, POST, PATCH, DELETE]  # the smallest set CloudFront offers that includes POST (refresh)
+          Compress: true
+          CachePolicyId: !Ref Cache
           OriginRequestPolicyId: b689b0a8-53d0-40ab-baf2-68738e2966ac  # managed AllViewerExceptHostHeader
           ResponseHeadersPolicyId: 67f7725c-6f97-4210-82d7-5512b31e9d03  # managed SecurityHeadersPolicy
           LambdaFunctionAssociations:

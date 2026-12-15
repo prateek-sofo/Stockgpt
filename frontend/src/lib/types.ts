@@ -213,7 +213,7 @@ export interface WeekIdea { ticker: string; name: string; sector: string; action
   exp_rel_move: number; ref_price: number; headlines: { time: string; headline: string; source: string; sentiment: number }[];
   outcome?: { rel_move: number; correct: boolean } }
 export interface WeekAhead { buy_on: string; sell_on: string; sessions: number; scored: number; longs: WeekIdea[]; shorts: WeekIdea[]; plan: string }
-export interface RunStatus { running: boolean; log: string; mode: string | null; started_at?: string; finished_at?: string | null; ok?: boolean | null }
+export interface RunStatus { running: boolean; allowed?: boolean; log: string; mode: string | null; started_at?: string; finished_at?: string | null; ok?: boolean | null }
 
 // ---- high-confidence picks (stockgpt/picks.py) and the stock page (stockgpt/stockview.py) ----
 export interface Reason { key: string; label: string; text: string; helps: boolean; weight: number }

@@ -2,7 +2,7 @@ import clsx from "clsx";
 import { ExternalLink, ShieldAlert, TrendingUp } from "lucide-react";
 import { Link } from "react-router-dom";
 import { Card, ErrorBox, Loading, PageHeader, Pill, ToneDot, TonePill } from "../components/ui";
-import { useApi } from "../lib/api";
+import { useApi, safeUrl } from "../lib/api";
 import { pct, tone, usd } from "../lib/format";
 import type { MacroPoint, Market as MarketData, Mover } from "../lib/types";
 
@@ -80,7 +80,7 @@ export default function Market() {
                   {m.headlines.filter((h) => h.topic === t).map((h, i) => (
                     <li key={i} className="flex gap-2.5">
                       <ToneDot t={h.tone} />
-                      <a href={h.url} target="_blank" rel="noreferrer" className="text-[14px] leading-snug text-ink-100 hover:text-accent">
+                      <a href={safeUrl(h.url)} target="_blank" rel="noopener noreferrer" className="text-[14px] leading-snug text-ink-100 hover:text-accent">
                         {h.headline} <span className="whitespace-nowrap text-[12.5px] text-ink-500">{h.source} · {day(h.time)}</span>
                       </a>
                     </li>))}
@@ -104,7 +104,7 @@ export default function Market() {
                     <div className="max-w-[180px] truncate text-[12.5px] text-ink-500">{x.name}</div></td>
                   <td className="px-2 py-2.5"><div className="text-ink-100">{x.title}</div><div className="mt-1"><TonePill t={x.tone} /></div></td>
                   <td className="px-2 py-2.5 text-ink-400">{x.why}</td>
-                  <td className="px-5 py-2.5 text-right"><a href={x.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 whitespace-nowrap text-ink-400 hover:text-accent">Form {x.form}<ExternalLink className="h-3 w-3" /></a></td>
+                  <td className="px-5 py-2.5 text-right"><a href={safeUrl(x.url)} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 whitespace-nowrap text-ink-400 hover:text-accent">Form {x.form}<ExternalLink className="h-3 w-3" /></a></td>
                 </tr>))}</tbody>
             </table>
           </div>

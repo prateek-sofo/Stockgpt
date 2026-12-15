@@ -2,7 +2,7 @@ import clsx from "clsx";
 import { ExternalLink, Sparkles } from "lucide-react";
 import { Link } from "react-router-dom";
 import { Card, ErrorBox, Loading, PageHeader, Pill, Stat, ToneDot } from "../components/ui";
-import { STATIC, useLive } from "../lib/api";
+import { STATIC, useLive, safeUrl } from "../lib/api";
 import { pct, tone, usd } from "../lib/format";
 import type { Intraday, StudyTest } from "../lib/types";
 
@@ -92,7 +92,7 @@ export default function News() {
                   {a.rules.model && <Pill color="accent">{a.rules.model > 0 ? "scan: buy" : "scan: short"}</Pill>}
                 </div>
                 <div className="t-small mt-0.5 pl-[18px]">{a.name} · {a.source} · published {clock(a.published_at)} · seen {lag(a.lag_s)} later
-                  {a.url && <a href={a.url} target="_blank" rel="noreferrer" className="ml-2 inline-flex items-center gap-1 hover:text-accent">open<ExternalLink className="h-3 w-3" /></a>}</div>
+                  {safeUrl(a.url) && <a href={safeUrl(a.url)} target="_blank" rel="noopener noreferrer" className="ml-2 inline-flex items-center gap-1 hover:text-accent">open<ExternalLink className="h-3 w-3" /></a>}</div>
               </div>
               <div className="text-right">
                 <div className="num text-[13.5px] text-ink-100">{usd(a.price, 2)} <span className={clsx("ml-1", tone(a.chg_day))}>{pct(a.chg_day, 1)}</span></div>

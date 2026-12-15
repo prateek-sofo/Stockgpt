@@ -5,7 +5,7 @@ import { Link, useParams } from "react-router-dom";
 import { Bar, BarChart, CartesianGrid, Cell, Legend, Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import CandleChart from "../components/CandleChart";
 import { Card, chartTooltip, ErrorBox, Loading, PageHeader, Pill, SentDot, Stat, Tabs, ToneDot, TonePill } from "../components/ui";
-import { STATIC, useApi, useLive } from "../lib/api";
+import { STATIC, useApi, useLive, safeUrl } from "../lib/api";
 import { compact, num, pct, tone, TRAIT_LABEL, usd } from "../lib/format";
 import type { ChainRow, HKey, HorizonView, Light, LiveQuote, OptionChain, Read, StockPage, TickerProfile } from "../lib/types";
 import { TenDots } from "./Picks";
@@ -441,7 +441,7 @@ export default function Ticker() {
                   <span className="num text-[12.5px] text-ink-400">{day(f.d)}</span>
                   <span className="text-[14px] font-medium text-ink-100">{f.title}</span>
                   {f.imp >= 2 && <TonePill t={f.tone} />}
-                  <a href={f.url} target="_blank" rel="noreferrer" className="ml-auto inline-flex items-center gap-1 text-[12.5px] text-ink-400 hover:text-accent">Form {f.form}<ExternalLink className="h-3 w-3" /></a>
+                  <a href={safeUrl(f.url)} target="_blank" rel="noopener noreferrer" className="ml-auto inline-flex items-center gap-1 text-[12.5px] text-ink-400 hover:text-accent">Form {f.form}<ExternalLink className="h-3 w-3" /></a>
                 </div>
                 <div className="mt-1 text-[13px] text-ink-400">{f.why}</div>
               </li>))}
@@ -452,7 +452,7 @@ export default function Ticker() {
           <ul className="max-h-[440px] divide-y divide-ink-800 overflow-auto px-5 pb-3">
             {d.news.map((n, i) => (
               <li key={i} className="flex gap-2.5 py-3"><ToneDot t={n.tone} />
-                <a href={n.url} target="_blank" rel="noreferrer" className="text-[14px] leading-snug text-ink-100 hover:text-accent">{n.h}
+                <a href={safeUrl(n.url)} target="_blank" rel="noopener noreferrer" className="text-[14px] leading-snug text-ink-100 hover:text-accent">{n.h}
                   <div className="mt-0.5 text-[12.5px] text-ink-500">{n.src} · {new Date(n.t).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</div></a>
               </li>))}
             {!d.news.length && <li className="py-8 text-center text-[14px] text-ink-400">{d.modelled ? "No stories tagged to this ticker in the past 10 days." : "Headlines are collected for the stocks the model follows; this one is not among them yet."}</li>}

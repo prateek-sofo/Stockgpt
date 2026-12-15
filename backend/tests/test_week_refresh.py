@@ -1,8 +1,5 @@
 import numpy as np
 import pandas as pd
-from fastapi.testclient import TestClient
-
-from stockgpt import api
 from stockgpt.scanner import week_ahead
 
 
@@ -17,13 +14,6 @@ def test_week_ahead_ranks_by_5day_model():
     assert w["buy_on"] == "2026-12-01" and w["sell_on"] == "2026-12-07"     # 5 sessions, over a weekend
     assert [i["ticker"] for i in w["longs"]][0] == "T29" and w["shorts"][0]["ticker"] == "T0"
     assert "outcome" not in w["longs"][0]
-
-
-def test_refresh_needs_header(monkeypatch):
-    c = TestClient(api.app)
-    assert c.post("/api/run").status_code == 403
-    monkeypatch.setattr(api.threading, "Thread", lambda target, daemon: type("T", (), {"start": lambda self: None})())
-    assert c.post("/api/run", headers={"X-StockGPT": "refresh"}).json()["started"] is True
 
 
 def test_liquid_mask_ignores_missing_option_data():

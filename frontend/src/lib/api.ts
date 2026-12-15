@@ -55,3 +55,15 @@ export function useLive<T>(path: string | null, everyMs = 30000) {
   }, [path, everyMs]);
   return { data, error };
 }
+
+/** A link from the data files, only if it is an ordinary web address. News and filing links come from
+ *  outside sources; anything else (javascript:, data:) is dropped so a bad feed cannot run code here. */
+export function safeUrl(u: string | null | undefined): string | undefined {
+  if (!u) return undefined;
+  try {
+    const x = new URL(u);
+    return x.protocol === "https:" || x.protocol === "http:" ? x.href : undefined;
+  } catch {
+    return undefined;
+  }
+}
