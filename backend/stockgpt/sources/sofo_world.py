@@ -48,7 +48,8 @@ SELECT
   t.ticker, c.cik,
   a.title AS headline, a.snippet AS body,
   coalesce(a.publisher_name, a.publisher_domain) AS source,
-  a.url, a.is_press_release, a.cluster_id, m.salience, m.is_subject
+  a.url, a.is_press_release, a.cluster_id, m.salience, m.is_subject,
+  m.mention, m.method          -- the words that were matched to the company, and how
 FROM news_articles a
 JOIN article_mentions m ON m.article_id = a.article_id AND m.entity_type = 'company'
 LEFT JOIN tick t ON t.entity_id = m.entity_id
@@ -152,12 +153,12 @@ def _dedupe(df: pd.DataFrame) -> pd.DataFrame:
     return df.assign(_key=key).sort_values("published_at").drop_duplicates(["_key", "ticker"]).drop(columns="_key")
 
 
-def latest(dsn: str, after: str, limit: int = 2000) -> pd.DataFrame:
-    """Articles and events Sofo World first saw after `after` (an ISO timestamp): the incremental read the
-    two-minute loop uses. One small indexed query per cycle; nothing is re-read."""
+def latest(dsn: str, after: str, limit: int = 5000) -> pd.DataFrame:
+    """Articles Sofo World first saw after `after` (an ISO timestamp) and has matched to a company, newest first: the
+    read the two-minute loop repeats over a short window. Over the limit it is the oldest that are left out."""
     import psycopg  # optional dependency
 
-    sql = NEWS_SQL + "  AND a.first_seen > %(after)s\nORDER BY a.first_seen\nLIMIT %(limit)s"
+    sql = NEWS_SQL + "  AND a.first_seen > %(after)s\nORDER BY a.first_seen DESC\nLIMIT %(limit)s"
     with psycopg.connect(dsn, options="-c default_transaction_read_only=on -c statement_timeout=20000") as conn:
         df = pd.read_sql(sql, conn, params=dict(since="2000-01-01", min_salience=MIN_SALIENCE, after=after, limit=limit))
     return df.dropna(subset=["ticker", "published_at", "headline"])

@@ -40,7 +40,7 @@ export default function News() {
   if (error) return <ErrorBox error={STATIC ? "The live news loop runs with the app, not in a saved copy." : `${error}. Start it with: python -m stockgpt.intraday loop`} />;
   if (!data) return <Loading />;
   const sc = data.scorecard;
-  const out = (sc.left_out?.stale ?? 0) + (sc.left_out?.mismatch ?? 0), skipped = (data.skipped?.stale ?? 0) + (data.skipped?.mismatch ?? 0);
+  const out = (sc.left_out?.stale ?? 0) + (sc.left_out?.mismatch ?? 0), skipped = (data.skipped?.stale ?? 0) + (data.skipped?.mismatch ?? 0) + (data.skipped?.repeat ?? 0);
   const limit = data.max_age_min ?? 60;
   const day = data.study?.["C. overnight events, daily bars"], hour = data.study?.["B. hourly bars, 2 years"];
   return (
@@ -90,7 +90,8 @@ export default function News() {
 
       <Card className="mt-8" title="Alerts, newest first" pad={false}>
         {skipped > 0 && <p className="t-small border-b border-ink-700 px-5 py-3">{skipped.toLocaleString()} items raised no alert: {data.skipped!.stale.toLocaleString()} were over {limit} minutes old when first seen,
-          {" "}{data.skipped!.mismatch.toLocaleString()} used the ticker's letters for something else.</p>}
+          {" "}{data.skipped!.mismatch.toLocaleString()} did not name the company in the headline, or used its letters for something else,
+          {" "}{(data.skipped!.repeat ?? 0).toLocaleString()} were copies of a story already alerted.</p>}
         {data.alerts.length === 0 && <p className="px-5 py-8 text-center text-[13.5px] text-ink-400">Nothing new since the loop started. Alerts appear here within two minutes of a filing or article.</p>}
         <ul className="divide-y divide-ink-700">
           {data.alerts.map((a) => (

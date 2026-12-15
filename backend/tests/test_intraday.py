@@ -60,12 +60,92 @@ def test_article_age_uses_the_publishers_time(monkeypatch):
     """sofo_world moves published_at up to six hours later for backtests; that must not make an old article look new."""
     from stockgpt.sources import sofo_world
     row = dict(url="u", ticker="HON", headline="h", body="b", source="Wire", first_seen=NOW,
-               original_published_at=NOW - pd.Timedelta(hours=5), published_at=NOW)
+               original_published_at=NOW - pd.Timedelta(hours=5), published_at=NOW, mention="honeywell", method="gazetteer", is_subject=False)
     monkeypatch.setenv("SOFO_DATABASE_URL", "postgresql://unused")
     monkeypatch.setattr(sofo_world, "latest", lambda dsn, after: pd.DataFrame([row]))
     it, = intraday.sofo_db_items({})
     assert pd.Timestamp(it["published_at"]) == NOW - pd.Timedelta(hours=5)
     assert intraday.why_not_news(it, "HONEYWELL INTERNATIONAL INC", NOW) == "stale"
+
+
+def test_article_matched_after_a_newer_one_still_raises_one_alert(loop, monkeypatch):
+    """Sofo World matches articles to companies out of order: one that shows up behind a newer article is not lost,
+    and reading the same two hours again raises nothing twice."""
+    from stockgpt.sources import sofo_world
+    real = intraday.sofo_db_items
+    table, asked = [], []
+
+    def article(n, found_min_ago):
+        found = NOW - pd.Timedelta(minutes=found_min_ago)
+        table.append(dict(url=f"https://n/{n}", ticker="AEO", original_published_at=found - pd.Timedelta(minutes=5), published_at=found,
+                          first_seen=found, headline=f"American Eagle raises its outlook, {n}", body=None, source="Wire",
+                          mention="american eagle", method="gazetteer", is_subject=False))
+
+    def latest(dsn, after):
+        asked.append(pd.Timestamp(after))
+        cols = ["url", "ticker", "original_published_at", "published_at", "first_seen", "headline", "body", "source", "mention", "method", "is_subject"]
+        return pd.DataFrame([r for r in table if r["first_seen"] > asked[-1]], columns=cols)
+
+    monkeypatch.setenv("SOFO_DATABASE_URL", "postgresql://test")
+    monkeypatch.setattr(sofo_world, "latest", latest)
+    loop([])                                                         # sets up the folder and an earlier state
+    monkeypatch.setattr(intraday, "sofo_items", real)
+    article("newer", 2)
+    intraday.poll()
+    article("matched-late", 20)
+    intraday.poll()
+    intraday.poll()
+    assert [a["url"] for a in intraday._alerts()] == ["https://n/newer", "https://n/matched-late"]
+    assert all(NOW - a == pd.Timedelta(hours=2) for a in asked) and "sofo_after" not in intraday._state()
+
+
+@pytest.mark.parametrize("ticker, name, mention, method, headline, named", [
+    # matched by Sofo World on words that are not the company (stored alerts, Dec 2026)
+    ("HON", "HONEYWELL INTERNATIONAL INC", "utilities", "gazetteer", "Efficient Methods for Laying Utilities in Large Developments", False),
+    ("AEO", "AMERICAN EAGLE OUTFITTERS INC", "offline", "gazetteer", "ESIC Recruitment 2025 - Apply Offline for 07 Posts", False),
+    ("TEM", "Tempus AI, Inc.", "tempus", "gazetteer", "Basic Image Gallery Post", False),
+    ("GETY", "Getty Images Holdings, Inc.", "getty images", "gazetteer", "Ella Langley Reveals Massive 2027 Tour", False),
+    ("UBER", "Uber Technologies, Inc", "uber", "gazetteer", "Euskirchen: Stadtrat soll Über Poller-Konzept entscheiden", False),
+    ("CDZIP", "CADIZ INC", "cadiz", "gazetteer", "Cádiz prepara su nueva estrategia turística para 2027", False),
+    ("INTC", "INTEL CORP", "intel", "gazetteer", "Former intel official warns of plot", False),
+    ("ABT", "ABBOTT LABORATORIES", "abbott", "gazetteer", "Texas Gov. Greg Abbott Signs Law Banning Cellphones", False),
+    ("CRCW", "Crypto Co", "crypto", "gazetteer", "Trump-linked Crypto Venture Files Plans", False),
+    ("ENBMF", "", "enbridge", "gazetteer", "Enbridge referred to Wisconsin DOJ", False),             # not a listed stock we know
+    # the company
+    ("HON", "HONEYWELL INTERNATIONAL INC", "honeywell technologies", "gazetteer", "Honeywell Technologies adds AI tools", True),
+    ("ABT", "ABBOTT LABORATORIES", "abbott", "gazetteer", "Abbott Laboratories raises its dividend", True),
+    ("ABT", "ABBOTT LABORATORIES", "abbott", "gazetteer", "Abbott (NYSE: ABT) raises its dividend", True),
+    ("CARR", "CARRIER GLOBAL Corp", "CARR", "ticker", "Carrier sees data center sales topping $3B in 2027", True),
+    ("MU", "MICRON TECHNOLOGY INC", "MU", "ticker", "Sandisk: A $94 Billion AI Reckoning Is Coming", False),
+    ("SPCX", "SPACE EXPLORATION TECHNOLOGIES CORP", "spacex", "gazetteer", "SpaceX wins approval", True),
+    ("T", "AT&T INC.", "at and t", "gazetteer", "Spectrum buy under fire from AT&amp;T", True),
+    ("HPE", "Hewlett Packard Enterprise Co", "hpe", "gazetteer", "SAS adds AI capabilities with HPE", True),
+    ("NVDA", "NVIDIA CORP", None, None, "Nvidia's CEO testifies", True),                                 # a source that gives no matched words
+])
+def test_company_named(ticker, name, mention, method, headline, named):
+    it = dict(ticker=ticker, headline=headline, mention=mention, method=method, subject=False)
+    assert intraday.company_named(it, name) is named
+
+
+def test_a_company_site_release_needs_no_name_in_its_title():
+    it = dict(ticker="EXE", headline="Third Quarter Results", mention="expandenergy.com", method="subject_hint", subject=True)
+    assert intraday.company_named(it, "EXPAND ENERGY Corp")
+    assert not intraday.company_named({**it, "subject": False}, "EXPAND ENERGY Corp")
+
+
+def test_wrong_company_raises_no_alert_and_is_counted(loop):
+    wrong = dict(article("utilities", "HON", "Underground Utilities", 5), mention="utilities", method="gazetteer", subject=False)
+    right = dict(article("honeywell", "HON", "Honeywell raises its outlook", 5), mention="honeywell", method="gazetteer", subject=False)
+    alerts, state = loop([wrong, right])
+    assert [a["id"] for a in alerts] == ["sofo:honeywell"] and state["skipped"]["mismatch"] == 1
+
+
+def test_alerts_waiting_for_a_mark_are_not_dropped(loop):
+    loop([])
+    rows = [dict(id=str(i), done=i != 1) for i in range(intraday.ALERTS_KEPT + 3)]
+    intraday._save(rows, intraday._state())
+    kept = [a["id"] for a in intraday._alerts()]
+    assert kept[:2] == ["1", "3"] and len(kept) == intraday.ALERTS_KEPT + 1
 
 
 def test_ticker_used_as_an_acronym_raises_no_alert(loop):
@@ -282,3 +362,23 @@ def test_results_never_compared_with_the_market_are_left_out():
     assert sc["alerts"] == 3 and sc["no_market"] == 1
     assert row["n"] == 2 and row["mean_bp"] == pytest.approx(300)
     assert [intraday.why_not_counted(a) for a in (sec(1, 0.5, 0.5), sec(2, 0.03, 0.02), flat)] == ["no_market", None, None]
+
+
+def test_copies_of_a_story_raise_one_alert(loop, tmp_path, monkeypatch):
+    first = [{**article("a", "HON", "Honeywell wins an order", 5), "story": "s1"},
+             {**article("b", "HON", "Honeywell lands $2B order", 4), "story": "s1"},              # same story, reworded
+             article("c", "HON", "Honeywell Wins an Order!", 3),                                  # same headline, not grouped yet
+             {**article("d", "AEO", "American Eagle wins an order", 3), "story": "s1"},           # same story, another company
+             {**article("e", "HON", "Honeywell names a chief", 2), "story": "s2"}]
+    alerts, state = loop(first)
+    assert [a["id"] for a in alerts] == ["sofo:a", "sofo:d", "sofo:e"] and state["skipped"]["repeat"] == 2
+    later, state = loop([{**article("f", "HON", "Honeywell order confirmed", 1), "story": "s1"}], alerts=alerts)
+    assert len(later) == 3 and state["skipped"]["repeat"] == 1                                    # and on a later cycle
+    monkeypatch.setattr(intraday, "ARTIFACT_DIR", tmp_path)
+    assert intraday.publish()["skipped"] == {"stale": 0, "mismatch": 0, "repeat": 1}
+
+
+def test_two_filings_with_the_same_label_are_two_alerts(loop):
+    at = (NOW - pd.Timedelta(minutes=2)).isoformat()
+    alerts, _ = loop(filings=[filing(1, at), filing(2, at)])
+    assert len(alerts) == 2

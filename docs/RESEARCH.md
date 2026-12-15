@@ -167,7 +167,11 @@ liquid set; the rest are scored and graded.
 **The two-minute loop** (`stockgpt/intraday.py`) polls the SEC real-time 8-K feed and, when connected,
 Sofo World; stamps each item with a live price; marks it 30 and 60 minutes later and at the close; and
 keeps a scorecard for three rules (follow the move so far, follow the tone, take the scan's side). It is
-a test bench, not a strategy.
+a test bench, not a strategy. Each cycle re-reads every Sofo World article found in the last two hours (`SOFO_WINDOW`),
+because Sofo World does not match articles to companies in the order it finds them; each is judged once. The headline
+has to name the company (`company_named`): Sofo World also matches aliases and ordinary words in the opening text. On
+100 fresh articles judged by hand, 30 were about something else or only credited the company; of the 259 that pass the
+first version of the check outside that sample, about 10 were. Copies of a story raise one alert per company. Alerts still waiting for a mark are kept beyond the 3,000.
 
 An item older than 60 minutes when the loop first sees it (`MAX_AGE_MIN`) raises no alert, and neither does an
 article that only uses the ticker's letters as an acronym (AEO, answer engine optimisation). A filing's age runs

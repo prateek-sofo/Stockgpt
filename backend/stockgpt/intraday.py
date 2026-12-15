@@ -18,8 +18,10 @@ Nothing here assumes a rule works. The rules are hypotheses, and the scorecard i
 What does not count as news (see `left_out`):
   stale        more than MAX_AGE_MIN minutes had passed since publication when the loop first saw it. A crawler
                finds old pages every day; a price taken weeks after an article says nothing about a reaction to it.
-  mismatch     the ticker is in the headline as an ordinary acronym ("AEO" for answer engine optimisation), with
-               nothing that points to the company.
+  mismatch     the headline does not name the company (see `company_named`), or has the ticker as an ordinary
+               acronym ("AEO" for answer engine optimisation) with nothing that points to the company.
+  repeat       another copy of a story that already raised an alert for the same company (see `story_keys`). Forty sites
+               carrying one press release are one result, not forty.
 New items like these raise no alert. Alerts stored before this check existed keep their records in alerts.json, and
 the scorecard and the median delay leave them out.
 
@@ -56,10 +58,21 @@ HORIZONS = (("m30", 30), ("m60", 60))
 ET = "America/New_York"
 COST_BP = 10.0                                         # round trip, for a trade made minutes after news
 MAX_AGE_MIN = 60                                       # older than this at first sight is not news; also the longest timed mark
+SOFO_WINDOW = pd.Timedelta(hours=2)                    # re-read every cycle; longer than MAX_AGE_MIN, so no fresh article falls out of it
+SEEN_KEPT = 20000                                      # has to stay well above what one read of SOFO_WINDOW can return (5,000)
+ALERTS_KEPT = 3000                                     # the newest, besides those still waiting for a mark
+STORY_DAYS = 3                                         # a copy of a story seen this long after its first alert is still a copy
 CLOCK_SKEW_MIN = 5                                     # dated further ahead than this, the publication time cannot be trusted
 SEC_DAY = CustomBusinessDay(calendar=USFederalHolidayCalendar())
 # Companies the press calls by their ticker although the listed name does not contain it
 KNOWN_BY_TICKER = {"ADM", "ADP", "AIG", "AMD", "BMO", "GE", "GM", "HPE", "IBM", "JPM", "TSM", "UPS", "WBD"}
+# Brands the press uses that share no word with the listed name
+BRANDS = {"SPCX": {"spacex"}, "GOOG": {"google", "youtube"}, "GOOGL": {"google", "youtube"}, "META": {"facebook", "instagram", "whatsapp"},
+          "T": {"at and t"}, "TEAM": {"jira"}}
+# Company names that alone in a headline are as often a person, a place, a product or a plain word (Governor Abbott,
+# Josh Jacobs, an RTX 5090, Pearson Airport): they need a longer form of the name or a stock reference beside them
+AMBIGUOUS_NAMES = set("""abbott angi ball bandwidth bill block carrier cato crypto donaldson gap inter jacobs kbr lennox match monro
+    nasdaq otis pearson rekor rtx snap solana target trimble tyson unity wabash workhorse worthington""".split()) | {"state street"}
 # Words in company names that also turn up in headlines about anything else
 COMMON_NAME_WORDS = set("""a ab ag american and at bancorp bank brands capital class co common company corp corporation de
     energy enterprise enterprises entertainment financial first foods general global group health holding holdings inc
@@ -83,8 +96,10 @@ def _alerts() -> list[dict]:
 
 def _save(alerts: list[dict], state: dict) -> None:
     DIR.mkdir(parents=True, exist_ok=True)
-    state["seen"] = state["seen"][-20000:]
-    (DIR / "alerts.json").write_text(json.dumps(alerts[-3000:], separators=(",", ":")))
+    state["seen"] = state["seen"][-SEEN_KEPT:]
+    # an alert waits up to five days for its last mark: dropping it earlier would leave quick results over-counted
+    old = [a for a in alerts[:-ALERTS_KEPT] if not a.get("done")]
+    (DIR / "alerts.json").write_text(json.dumps(old + alerts[-ALERTS_KEPT:], separators=(",", ":")))
     (DIR / "state.json").write_text(json.dumps(state))
 
 
@@ -124,6 +139,52 @@ def acronym_mismatch(ticker: str, name: str, headline: str, body: str | None = N
     return not (full and f" {' '.join(full)} " in f" {' '.join(_words(text))} ")
 
 
+def _stock_reference(ticker: str, text: str) -> bool:
+    t = re.escape(ticker)
+    return bool(re.search(rf"\$\s?{t}\b|\b(?:NYSE|NASDAQ|Nasdaq|CBOE|OTC\w*)(?:\s?(?:American|Arca|GS|GM|CM))?\s?:\s?{t}\b"
+                          rf"|\b{t}\s+(?:[Ss]tock|[Ss]hares|STOCK|SHARES)\b|\({t}\)", text))
+
+
+def company_named(it: dict, name: str) -> bool:
+    """Whether the headline of a Sofo World article names the company it was matched to. Sofo World matches any name or
+    alias it holds, also in the opening text: "utilities" to Honeywell, "offline" to American Eagle, the "tempus" of
+    filler text to Tempus AI, a photo credit to Getty Images. Here the matched words have to be in the headline, written
+    as a name, and belong to the listed name or a known brand. An article from the company's own site needs no name."""
+    head = html.unescape(it["headline"] or "")
+    if _stock_reference(it["ticker"], head) or (it.get("subject") and str(it.get("method")).startswith("subject_hint")):
+        return True
+    full = [w for w in _words(name.split("/")[0].replace("&", " and "))]
+    own = {w for w in full if w not in COMMON_NAME_WORDS and len(w) > 1}
+    brands = BRANDS.get(it["ticker"], set())
+    toks = re.findall(r"[^\W_]+", head.replace("&", " and "))
+    low = [w.lower() for w in toks]                    # accents kept: Cádiz is not Cadiz, über is not Uber
+
+    def in_headline(phrase: str) -> bool:
+        p = phrase.split()
+        return any(low[i: i + len(p)] == p and any(w != w.lower() for w in toks[i: i + len(p)]) for i in range(len(low) - len(p) + 1))
+
+    tagged = it.get("method") == "ticker"              # the publisher's own stock tag on the article
+    if it.get("mention") and not tagged:
+        said = {" ".join(_words(it["mention"]))}
+        initials = "".join(w[0] for w in full if w not in ("inc", "corp", "corporation", "co", "company", "ltd", "plc", "the"))
+        said = {m for m in said if m in brands or own & set(m.split()) or m == initials}
+    else:                                              # no matched words to go by: any distinctive word of the name
+        said = own | brands
+    said = {m for m in said if in_headline(m)}
+    if said - AMBIGUOUS_NAMES or (said and tagged):
+        return True
+    return bool(said) and any(in_headline(" ".join(full[i: i + 2])) for i in range(len(full) - 1) if said & set(full[i: i + 2]))
+
+
+def story_keys(a: dict) -> set[tuple]:
+    """What marks an article, or the alert it raised, as a copy of another about the same company: Sofo World's story
+    group, or the same headline. Filings have none: their headlines are our own labels, shared by unrelated filings."""
+    if a["source"] == "SEC filing":
+        return set()
+    keys = {(a["ticker"], "headline", " ".join(_words(a["headline"])))}
+    return keys | {(a["ticker"], "story", a["story"])} if a.get("story") else keys
+
+
 def why_not_news(it: dict, name: str, seen_at: pd.Timestamp) -> str | None:
     """"stale" or "mismatch" when an item must not raise an alert, else None."""
     age = (seen_at - public_at(it["source"], it["published_at"])).total_seconds() / 60
@@ -133,6 +194,8 @@ def why_not_news(it: dict, name: str, seen_at: pd.Timestamp) -> str | None:
         return None
     if age < -CLOCK_SKEW_MIN:                          # dated in the future: its real age is unknown
         return "stale"
+    if "mention" in it and not company_named(it, name):  # new articles only: stored alerts do not say what was matched
+        return "mismatch"
     return "mismatch" if acronym_mismatch(it["ticker"], name, it["headline"], it.get("body")) else None
 
 
@@ -221,19 +284,18 @@ def edgar_items() -> list[dict]:
 
 
 def sofo_db_items(state: dict) -> list[dict]:
-    """Beside the Sofo World database (the AWS box or the hub): read what it first saw since the last cycle."""
-    from datetime import timedelta
+    """Beside the Sofo World database (the AWS box or the hub): every article it found in the last two hours, each cycle.
+    An article shows up only once Sofo World has matched it to a company, and articles are not matched in the order
+    they were found, so a cursor on first_seen skips the late ones. poll() drops what it has already judged."""
     from .sources import sofo_world
     # the table's published_at is moved up to six hours later for backtests (when Sofo World had the article);
     # the age of an article needs the publisher's own time
-    after = state.get("sofo_after") or (_now() - timedelta(minutes=10)).isoformat()
-    rows = sofo_world.latest(os.environ["SOFO_DATABASE_URL"], after)
-    if not len(rows):
-        return []
-    state["sofo_after"] = pd.Timestamp(rows["first_seen"].max()).isoformat()
+    state.pop("sofo_after", None)                      # the cursor used until Dec 15, 2026
+    rows = sofo_world.latest(os.environ["SOFO_DATABASE_URL"], (_now() - SOFO_WINDOW).isoformat())
     return [dict(id=f"sofo:{r.url}:{r.ticker}", ticker=r.ticker, published_at=pd.Timestamp(r.original_published_at).isoformat(),
                  headline=r.headline, body=r.body, url=r.url, source=r.source or "Sofo World",
-                 first_seen=pd.Timestamp(r.first_seen).isoformat()) for r in rows.itertuples()]
+                 mention=r.mention, method=r.method, subject=bool(r.is_subject),
+                 story=str(c) if pd.notna(c := getattr(r, "cluster_id", None)) else None, first_seen=pd.Timestamp(r.first_seen).isoformat()) for r in rows.itertuples()]
 
 
 def sofo_items(state: dict | None = None) -> list[dict]:
@@ -260,7 +322,8 @@ def sofo_items(state: dict | None = None) -> list[dict]:
         for m in (r.mentions or []):
             if m.get("ticker") and (m.get("is_subject") or (m.get("salience") or 0) >= 0.5):
                 out.append(dict(id=f"sofo:{r.article_id}:{m['ticker']}", ticker=m["ticker"], published_at=r.published_at, headline=r.title, body=getattr(r, "snippet", None),
-                                url=r.url, source=r.publisher or "Sofo World", first_seen=r.first_seen))
+                                url=r.url, source=r.publisher or "Sofo World", first_seen=r.first_seen,
+                                mention=m.get("mention"), method=m.get("method"), subject=bool(m.get("is_subject"))))
     return out
 
 
@@ -274,6 +337,8 @@ def poll(brief: dict | None = None) -> int:
     ideas = {i["ticker"]: i["action"] for i in (brief or {}).get("longs", []) + (brief or {}).get("shorts", [])}
     first_run = not state["seen"]
     fresh, skipped = [], state.setdefault("skipped", {"stale": 0, "mismatch": 0})
+    recent = _now() - pd.Timedelta(days=STORY_DAYS)
+    told = set().union(*(story_keys(a) for a in alerts if a.get("checked") and pd.Timestamp(a["seen_at"]) > recent))
     for it in edgar_items() + sofo_items(state):
         if it["id"] in seen:
             continue
@@ -294,9 +359,12 @@ def poll(brief: dict | None = None) -> int:
             s = float(LexiconScorer().score([it["headline"]])["sentiment"].iloc[0])
             it["tone"] = "good" if s > 0.15 else "bad" if s < -0.15 else "info"
         why_not = why_not_news(it, names.get(it["ticker"], ""), _now())
+        if not why_not and story_keys(it) & told:
+            why_not = "repeat"
         if why_not:
-            skipped[why_not] += 1
+            skipped[why_not] = skipped.get(why_not, 0) + 1
             continue
+        told |= story_keys(it)
         fresh.append(it)
     if fresh:
         now = _now()                                   # before the quotes, so that no entry is older than its alert
@@ -318,7 +386,7 @@ def poll(brief: dict | None = None) -> int:
                                tone=it.get("tone", "info"), source=it["source"], url=it.get("url", ""), published_at=it["published_at"],
                                seen_at=now.isoformat(), lag_s=int((now - pd.Timestamp(it["published_at"])).total_seconds()),
                                state=x["state"], price=x["price"], chg_day=move, chg_open=x.get("chg_open"), spy=spy.get("price"),
-                               rules=rules, marks={}, checked=True, entry=_live_entry(x, spy, now)))
+                               rules=rules, marks={}, checked=True, story=it.get("story"), entry=_live_entry(x, spy, now)))
     _save(alerts, state)
     return len(fresh)
 
@@ -404,7 +472,7 @@ def publish() -> dict:
     alerts, state = _alerts(), _state()
     out = dict(generated_at=_now().isoformat(), started=state.get("started"), connected=dict(sofo=bool(os.environ.get("SOFO_WORLD_URL")), sec=True),
                interval_s=int(os.environ.get("STOCKGPT_INTRADAY_SECONDS", "120")), scorecard=scorecard(alerts), max_age_min=MAX_AGE_MIN,
-               skipped=state.get("skipped", {"stale": 0, "mismatch": 0}),
+               skipped={"stale": 0, "mismatch": 0, "repeat": 0, **state.get("skipped", {})},
                alerts=[{**a, "entry": entry(a), "left_out": why_not_counted(a)} for a in alerts[-200:][::-1]],
                study=json.loads((ARTIFACT_DIR / "event_study.json").read_text()) if (ARTIFACT_DIR / "event_study.json").exists() else None)
     (ARTIFACT_DIR / "intraday.json").write_text(json.dumps(out, separators=(",", ":"), default=str))

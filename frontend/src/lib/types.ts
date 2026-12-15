@@ -211,7 +211,7 @@ export interface Alert { id: string; ticker: string; name: string; headline: str
   left_out?: "stale" | "mismatch" | "no_entry" | "no_market" | null }
 export interface StudyTest { name: string; n: number; mean_bp: number; net_bp: number; t: number; win: number }
 export interface Intraday { generated_at: string; started: string; connected: { sofo: boolean; sec: boolean }; interval_s: number;
-  max_age_min?: number; skipped?: { stale: number; mismatch: number };
+  max_age_min?: number; skipped?: { stale: number; mismatch: number; repeat?: number };
   scorecard: { alerts: number; median_lag_s: number | null; since?: string | null; left_out?: { stale: number; mismatch: number }; no_entry?: number; no_market?: number; rows: { rule: string; horizon: string; n: number; mean_bp: number; net_bp: number; win: number; t: number | null }[] };
   alerts: Alert[]; study: Record<string, { events: number; period: string[]; tests: StudyTest[] }> | null }
 
