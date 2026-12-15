@@ -180,7 +180,8 @@ export interface Light {
 }
 
 export interface LiveQuote { ticker: string; price: number | null; prev_close: number | null; open: number | null; high: number | null; low: number | null;
-  volume: number | null; state: "pre" | "open" | "closed"; time: string | null; chg_day: number | null; chg_open: number | null }
+  volume: number | null; state: "pre" | "open" | "closed"; time: string | null; opens_at?: string | null; closes_at?: string | null;
+  chg_day: number | null; chg_open: number | null }
 export interface LiveOption { contract: string; strike: number; expiry: string; right: "C" | "P"; bid: number | null; ask: number | null; mid: number | null;
   last: number | null; iv: number | null; volume: number; open_interest: number; spread_pct: number | null; last_trade: string | null; spot: number | null;
   time: string; suggested: boolean; cost: number | null }
@@ -205,10 +206,13 @@ export interface JournalIndex { days: { date: string; issued_at: string; status:
 
 export interface Alert { id: string; ticker: string; name: string; headline: string; why: string; tone: Tone; source: string; url: string;
   published_at: string; seen_at: string; lag_s: number; state: string; price: number; chg_day: number | null; chg_open: number | null;
-  rules: Partial<Record<"first_move" | "tone" | "model", 1 | -1>>; marks: Partial<Record<"m30" | "m60" | "close", { time: string; price: number; ret: number; rel: number }>> }
+  rules: Partial<Record<"first_move" | "tone" | "model", 1 | -1>>; marks: Partial<Record<"m30" | "m60" | "close", { time: string; price: number; ret: number; rel: number }>>;
+  entry?: { kind: "live" | "open"; time: string; price: number; spy: number | null } | null;
+  left_out?: "stale" | "mismatch" | "no_entry" | "no_market" | null }
 export interface StudyTest { name: string; n: number; mean_bp: number; net_bp: number; t: number; win: number }
 export interface Intraday { generated_at: string; started: string; connected: { sofo: boolean; sec: boolean }; interval_s: number;
-  scorecard: { alerts: number; median_lag_s: number | null; rows: { rule: string; horizon: string; n: number; mean_bp: number; net_bp: number; win: number; t: number | null }[] };
+  max_age_min?: number; skipped?: { stale: number; mismatch: number };
+  scorecard: { alerts: number; median_lag_s: number | null; since?: string | null; left_out?: { stale: number; mismatch: number }; no_entry?: number; no_market?: number; rows: { rule: string; horizon: string; n: number; mean_bp: number; net_bp: number; win: number; t: number | null }[] };
   alerts: Alert[]; study: Record<string, { events: number; period: string[]; tests: StudyTest[] }> | null }
 
 export interface WeekIdea { ticker: string; name: string; sector: string; action: "BUY" | "SHORT"; score: number; score_pct: number;

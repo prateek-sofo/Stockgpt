@@ -169,6 +169,22 @@ Sofo World; stamps each item with a live price; marks it 30 and 60 minutes later
 keeps a scorecard for three rules (follow the move so far, follow the tone, take the scan's side). It is
 a test bench, not a strategy.
 
+An item older than 60 minutes when the loop first sees it (`MAX_AGE_MIN`) raises no alert, and neither does an
+article that only uses the ticker's letters as an acronym (AEO, answer engine optimisation). A filing's age runs
+from when the SEC released it: those accepted after 17:30 New York time come out at 06:00 the next working day.
+Until Dec 15, 2026 neither check existed: of the 3,000 alerts then on file, all 1,547 from Sofo World were
+articles at least 8 days old. Their records are not changed
+(the file keeps the newest 3,000 alerts); the scorecard and median delay leave them out.
+
+Results are measured from an entry a trade could have had: the live price for news seen in regular hours, and the
+next session's opening price for news seen before the open or after the close, marked at that session's close. Until
+Dec 15, 2026 an alert seen after 16:00 was measured from the 16:00 close, which credited the rules with the overnight
+gap; one seen before the open was measured from the last print, for many stocks the previous close. Those alerts
+keep their records, and the rules' averages leave them out.
+
+Until the same date the loop saved a stock's own move as its result whenever it had no S&P 500 price, which was most of
+the time. Those results are left out as well, so the scorecard starts almost empty; earlier readings of it mean nothing.
+
 ## 9. A new ranking model for holds of a day to a month (Dec 15, 2026)
 
 **What was wrong.** On 2020 to 2023 the live one-day score had a rank correlation of 0.004 (t 1.5) with

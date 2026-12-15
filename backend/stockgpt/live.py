@@ -23,6 +23,7 @@ UA = {"User-Agent": "StockGPT research"}
 QUOTE_TTL, CHAIN_TTL = 30.0, 120.0
 _cache: dict[tuple, tuple[float, object]] = {}
 MAX_CACHE = 4000        # entries; the oldest are dropped past this, so request parameters cannot grow memory without limit
+PER_CALL = 60           # symbols one call to quotes() answers; the rest are dropped
 budget = None           # set by the API: a security.Outbound that says whether another call to Yahoo may be made now
 _client: httpx.Client | None = None
 
@@ -90,12 +91,13 @@ def _quote(sym: str) -> dict | None:
     prev = m.get("previousClose") or m.get("chartPreviousClose")
     return dict(ticker=sym.upper(), price=price, prev_close=prev, open=open_px, high=m.get("regularMarketDayHigh"),
                 low=m.get("regularMarketDayLow"), volume=m.get("regularMarketVolume"), state=state, time=_iso(stamp),
+                opens_at=_iso(start), closes_at=_iso(end),      # regular hours of the session `state` refers to
                 chg_day=(price / prev - 1) if price and prev else None,
                 chg_open=(price / open_px - 1) if price and open_px else None)
 
 
 def quotes(symbols: list[str]) -> dict[str, dict]:
-    syms = list(dict.fromkeys(s.upper() for s in symbols if s))[:60]
+    syms = list(dict.fromkeys(s.upper() for s in symbols if s))[:PER_CALL]
     with ThreadPoolExecutor(2) as pool:
         out = list(pool.map(lambda s: _cached(("q", s), QUOTE_TTL, lambda: _quote(s)), syms))
     return {s: q for s, q in zip(syms, out) if q}

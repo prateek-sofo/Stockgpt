@@ -5,13 +5,28 @@ Each cycle (default every 120 seconds):
      SEC's real-time feed of 8-K filings, which needs no key and is always on;
   2. for every item about a listed company, record an alert: when it was published, when we saw it,
      the live price at that moment, and what each simple rule would do;
-  3. come back to every open alert 30 and 60 minutes later and at the close, and write down what the
-     stock did, against the S&P 500 over the same minutes.
+  3. give it an entry, the price a trade on it could have had: the live price for news seen in regular hours,
+     the next session's opening price for news seen before the open or after the close;
+  4. come back to every alert 30 and 60 minutes later (regular hours only) and at the close of the session it
+     entered, and write down what the stock did since the entry, against the S&P 500 over the same time.
 
 Nothing here assumes a rule works. The rules are hypotheses, and the scorecard is the evidence:
   first_move   trade in the direction the stock has already moved today when the news is seen
   tone         trade in the direction of the news itself (good news up, bad news down)
   model        trade the side the morning scan gave this stock, if it gave one
+
+What does not count as news (see `left_out`):
+  stale        more than MAX_AGE_MIN minutes had passed since publication when the loop first saw it. A crawler
+               finds old pages every day; a price taken weeks after an article says nothing about a reaction to it.
+  mismatch     the ticker is in the headline as an ordinary acronym ("AEO" for answer engine optimisation), with
+               nothing that points to the company.
+New items like these raise no alert. Alerts stored before this check existed keep their records in alerts.json, and
+the scorecard and the median delay leave them out.
+
+Why the open and not a price from extended hours: most stocks with a filing trade rarely or not at all then, so the
+last print is often the 16:00 close from before the news. Until Dec 15, 2026 alerts were marked from that price, which
+credited the rules with the overnight gap. Those alerts keep their records too, and the rules' averages leave them out.
+The same goes for results from that time saved without the S&P 500's move taken off (see `unadjusted`).
 
     python -m stockgpt.intraday once        # one cycle
     python -m stockgpt.intraday loop        # every two minutes until stopped
@@ -28,6 +43,8 @@ from datetime import datetime, timezone
 
 import httpx
 import pandas as pd
+from pandas.tseries.holiday import USFederalHolidayCalendar
+from pandas.tseries.offsets import CustomBusinessDay
 
 from . import live
 from .config import ARTIFACT_DIR, DATA_DIR
@@ -38,6 +55,16 @@ FEED = "https://www.sec.gov/cgi-bin/browse-edgar?action=getcurrent&type=8-K&comp
 HORIZONS = (("m30", 30), ("m60", 60))
 ET = "America/New_York"
 COST_BP = 10.0                                         # round trip, for a trade made minutes after news
+MAX_AGE_MIN = 60                                       # older than this at first sight is not news; also the longest timed mark
+CLOCK_SKEW_MIN = 5                                     # dated further ahead than this, the publication time cannot be trusted
+SEC_DAY = CustomBusinessDay(calendar=USFederalHolidayCalendar())
+# Companies the press calls by their ticker although the listed name does not contain it
+KNOWN_BY_TICKER = {"ADM", "ADP", "AIG", "AMD", "BMO", "GE", "GM", "HPE", "IBM", "JPM", "TSM", "UPS", "WBD"}
+# Words in company names that also turn up in headlines about anything else
+COMMON_NAME_WORDS = set("""a ab ag american and at bancorp bank brands capital class co common company corp corporation de
+    energy enterprise enterprises entertainment financial first foods general global group health holding holdings inc
+    industries institute international limited llc lp ltd media national new nv of partners plc products resources sa service
+    services solutions stock systems technical technologies technology the trust united universal""".split())
 
 
 def _now() -> pd.Timestamp:
@@ -59,6 +86,118 @@ def _save(alerts: list[dict], state: dict) -> None:
     state["seen"] = state["seen"][-20000:]
     (DIR / "alerts.json").write_text(json.dumps(alerts[-3000:], separators=(",", ":")))
     (DIR / "state.json").write_text(json.dumps(state))
+
+
+def public_at(source: str, published_at: str) -> pd.Timestamp:
+    """When an item could first be read. The SEC accepts filings until 22:00 New York time but holds those
+    accepted after 17:30 until 06:00 on its next working day, so that is when their clock starts."""
+    t = pd.Timestamp(published_at)
+    t = t.tz_localize("UTC") if t.tzinfo is None else t.tz_convert("UTC")
+    if source != "SEC filing":
+        return t
+    ny = t.tz_convert(ET)
+    if (ny.hour, ny.minute) < (17, 30) and SEC_DAY.is_on_offset(ny.tz_localize(None).normalize()):
+        return t
+    day = (ny.tz_localize(None).normalize() + SEC_DAY).normalize()
+    return (day + pd.Timedelta(hours=6)).tz_localize(ET).tz_convert("UTC")
+
+
+def _words(text: str) -> list[str]:
+    return re.findall(r"[^\W_]+", html.unescape(text or "").lower())
+
+
+def acronym_mismatch(ticker: str, name: str, headline: str, body: str | None = None) -> bool:
+    """True when the headline uses the ticker's letters as a word and nothing ties them to the company: no stock
+    reference ($AEO, NYSE: AEO, AEO stock), and no word of its name in the headline or the opening text. Deliberately
+    narrow: a headline without the ticker in it is never judged here."""
+    head, t = html.unescape(headline or ""), re.escape(ticker)
+    if ticker in KNOWN_BY_TICKER or not re.search(rf"(?<![A-Za-z0-9]){t}(?![A-Za-z0-9])", head):
+        return False
+    text = head + " " + html.unescape(body if isinstance(body, str) else "")
+    if re.search(rf"\$\s?{t}\b|\b(?:NYSE|NASDAQ|Nasdaq|CBOE|OTC\w*)(?:\s?(?:American|Arca|GS|GM|CM))?\s?:\s?{t}\b"
+                 rf"|\b{t}\s+(?:[Ss]tock|[Ss]hares|STOCK|SHARES)\b", text):
+        return False
+    full = [w for w in _words(name.split("/")[0]) if w not in ("inc", "corp", "corporation", "co", "company", "ltd", "plc", "the")]
+    own = {w for w in full if w not in COMMON_NAME_WORDS and len(w) > 1}
+    if ticker.lower() in own or own & set(_words(text)):
+        return False
+    return not (full and f" {' '.join(full)} " in f" {' '.join(_words(text))} ")
+
+
+def why_not_news(it: dict, name: str, seen_at: pd.Timestamp) -> str | None:
+    """"stale" or "mismatch" when an item must not raise an alert, else None."""
+    age = (seen_at - public_at(it["source"], it["published_at"])).total_seconds() / 60
+    if not age <= MAX_AGE_MIN:                         # also when there is no publication time
+        return "stale"
+    if it["source"] == "SEC filing":                   # matched by the SEC's own company number, dated by the SEC
+        return None
+    if age < -CLOCK_SKEW_MIN:                          # dated in the future: its real age is unknown
+        return "stale"
+    return "mismatch" if acronym_mismatch(it["ticker"], name, it["headline"], it.get("body")) else None
+
+
+def left_out(a: dict) -> str | None:
+    """Why a stored alert is not counted, or None. Judged when read, so the stored record never changes; alerts
+    raised since the check exists passed it at first sight, with the article's opening text, and are not judged again."""
+    return None if a.get("checked") else why_not_news(a, a.get("name", ""), pd.Timestamp(a["seen_at"]))
+
+
+def _quotes(tickers) -> dict[str, dict]:
+    """Quotes for any number of tickers, always with SPY: live.quotes answers PER_CALL symbols and drops the rest."""
+    syms = ["SPY"] + sorted(set(tickers) - {"SPY"})
+    out = {}
+    for i in range(0, len(syms), live.PER_CALL):
+        out.update(live.quotes(syms[i: i + live.PER_CALL]))
+    return out
+
+
+def _session(x: dict | None) -> tuple[pd.Timestamp, pd.Timestamp] | None:
+    """Open and close of the session a quote belongs to, once the stock has traded in it, else None (before the
+    open, on a market holiday, or with no trade yet: the quoted price is then from an earlier session)."""
+    if not x or x.get("state") not in ("open", "closed") or not (x.get("time") and x.get("opens_at") and x.get("closes_at")):
+        return None
+    opens = pd.Timestamp(x["opens_at"])
+    return (opens, pd.Timestamp(x["closes_at"])) if pd.Timestamp(x["time"]) >= opens else None
+
+
+def _live_entry(x: dict, spy: dict, seen_at: pd.Timestamp) -> dict | None:
+    """The entry of an alert seen in regular hours. None means it waits for the next open."""
+    s = _session(x)
+    if not s or x["state"] != "open" or seen_at >= s[1] or not spy.get("price"):
+        return None
+    return dict(kind="live", time=seen_at.isoformat(), price=x["price"], spy=spy["price"])
+
+
+def _open_entry(x: dict | None, spy: dict, seen_at: pd.Timestamp) -> dict | None:
+    """The opening price of the session in the quotes, if that session opened after the alert was seen."""
+    s = _session(x)
+    if not s or s[0] <= seen_at or not _session(spy) or not x.get("open") or not spy.get("open"):
+        return None
+    return dict(kind="open", time=s[0].isoformat(), price=x["open"], spy=spy["open"])
+
+
+def entry(a: dict) -> dict | None:
+    """Where a trade on this alert could have started, or None. Alerts stored before entries were recorded have one
+    only if they were seen in regular hours: otherwise their price may be from before the news."""
+    if a.get("entry") or a["state"] != "open" or "entry" in a:
+        return a.get("entry")
+    return dict(kind="live", time=a["seen_at"], price=a["price"], spy=a.get("spy"))
+
+
+def no_entry(a: dict) -> bool:
+    """Marked from a price nobody could have traded at after the news. One still waiting for the open has no marks."""
+    return bool(a["marks"]) and entry(a) is None
+
+
+def unadjusted(a: dict, k: str) -> bool:
+    """True for a result saved without the market's move taken off. Until entries were recorded, a missing S&P 500
+    price counted as a move of zero, so the result equals the stock's own move."""
+    return "entry" not in a and abs(a["marks"][k]["rel"] - a["marks"][k].get("ret", float("nan"))) < 1e-12
+
+
+def why_not_counted(a: dict) -> str | None:
+    """Why none of a stored alert's results are in the rules' averages, or None."""
+    return left_out(a) or ("no_entry" if no_entry(a) else "no_market" if a["marks"] and all(unadjusted(a, k) for k in a["marks"]) else None)
 
 
 def edgar_items() -> list[dict]:
@@ -85,13 +224,15 @@ def sofo_db_items(state: dict) -> list[dict]:
     """Beside the Sofo World database (the AWS box or the hub): read what it first saw since the last cycle."""
     from datetime import timedelta
     from .sources import sofo_world
+    # the table's published_at is moved up to six hours later for backtests (when Sofo World had the article);
+    # the age of an article needs the publisher's own time
     after = state.get("sofo_after") or (_now() - timedelta(minutes=10)).isoformat()
     rows = sofo_world.latest(os.environ["SOFO_DATABASE_URL"], after)
     if not len(rows):
         return []
     state["sofo_after"] = pd.Timestamp(rows["first_seen"].max()).isoformat()
-    return [dict(id=f"sofo:{r.url}:{r.ticker}", ticker=r.ticker, published_at=pd.Timestamp(r.published_at).isoformat(),
-                 headline=r.headline, url=r.url, source=r.source or "Sofo World",
+    return [dict(id=f"sofo:{r.url}:{r.ticker}", ticker=r.ticker, published_at=pd.Timestamp(r.original_published_at).isoformat(),
+                 headline=r.headline, body=r.body, url=r.url, source=r.source or "Sofo World",
                  first_seen=pd.Timestamp(r.first_seen).isoformat()) for r in rows.itertuples()]
 
 
@@ -118,7 +259,7 @@ def sofo_items(state: dict | None = None) -> list[dict]:
     for r in rows.itertuples():
         for m in (r.mentions or []):
             if m.get("ticker") and (m.get("is_subject") or (m.get("salience") or 0) >= 0.5):
-                out.append(dict(id=f"sofo:{r.article_id}:{m['ticker']}", ticker=m["ticker"], published_at=r.published_at, headline=r.title,
+                out.append(dict(id=f"sofo:{r.article_id}:{m['ticker']}", ticker=m["ticker"], published_at=r.published_at, headline=r.title, body=getattr(r, "snippet", None),
                                 url=r.url, source=r.publisher or "Sofo World", first_seen=r.first_seen))
     return out
 
@@ -132,7 +273,7 @@ def poll(brief: dict | None = None) -> int:
     names = dict(zip(listed["ticker"], listed["name"]))
     ideas = {i["ticker"]: i["action"] for i in (brief or {}).get("longs", []) + (brief or {}).get("shorts", [])}
     first_run = not state["seen"]
-    fresh = []
+    fresh, skipped = [], state.setdefault("skipped", {"stale": 0, "mismatch": 0})
     for it in edgar_items() + sofo_items(state):
         if it["id"] in seen:
             continue
@@ -152,11 +293,15 @@ def poll(brief: dict | None = None) -> int:
             from .nlp.sentiment import LexiconScorer
             s = float(LexiconScorer().score([it["headline"]])["sentiment"].iloc[0])
             it["tone"] = "good" if s > 0.15 else "bad" if s < -0.15 else "info"
+        why_not = why_not_news(it, names.get(it["ticker"], ""), _now())
+        if why_not:
+            skipped[why_not] += 1
+            continue
         fresh.append(it)
     if fresh:
-        q = live.quotes([f["ticker"] for f in fresh] + ["SPY"])
+        now = _now()                                   # before the quotes, so that no entry is older than its alert
+        q = _quotes(f["ticker"] for f in fresh)
         spy = q.get("SPY", {})
-        now = _now()
         for it in fresh:
             x = q.get(it["ticker"])
             if not x or x.get("price") is None:
@@ -173,43 +318,56 @@ def poll(brief: dict | None = None) -> int:
                                tone=it.get("tone", "info"), source=it["source"], url=it.get("url", ""), published_at=it["published_at"],
                                seen_at=now.isoformat(), lag_s=int((now - pd.Timestamp(it["published_at"])).total_seconds()),
                                state=x["state"], price=x["price"], chg_day=move, chg_open=x.get("chg_open"), spy=spy.get("price"),
-                               rules=rules, marks={}))
+                               rules=rules, marks={}, checked=True, entry=_live_entry(x, spy, now)))
     _save(alerts, state)
     return len(fresh)
 
 
 def mark() -> int:
-    """Fill in what each open alert's stock did since the alert: after 30 and 60 minutes (only while
-    the market is open) and at the close."""
+    """Give waiting alerts their entry once a session has opened, and fill in what each alert's stock did since its
+    entry: after 30 and 60 minutes (only for alerts seen in regular hours) and at the close. SPY's quote says which
+    session it is, so stocks are only asked for when there is something to write down. Returns the number of marks."""
     state, alerts = _state(), _alerts()
     now = _now()
+    spy = _quotes([]).get("SPY", {})
+    day = _session(spy)                                # None before the open and on holidays
     due = []
     for a in alerts:
         age = (now - pd.Timestamp(a["seen_at"])).total_seconds() / 60
-        if a.get("done") or age > 60 * 24 * 4:
+        if a.get("done") or age > 60 * 24 * 5:              # Friday evening to the close after a long weekend is 4 days
             a["done"] = True
             continue
-        want = [k for k, m in HORIZONS if k not in a["marks"] and age >= m and a["state"] == "open" and age < m + 20]
-        if "close" not in a["marks"] and age >= 5:
-            want.append("close")
+        e = entry(a)
+        if e is None:
+            want = ["entry"] if day and day[0] > pd.Timestamp(a["seen_at"]) and not a["marks"] else []
+        else:
+            want = [k for k, m in HORIZONS if k not in a["marks"] and e["kind"] == "live" and m <= age < m + 20]
+            if "close" not in a["marks"] and day and spy["state"] == "closed" and day[1] > pd.Timestamp(e["time"]):
+                want.append("close")
         if want:
             due.append((a, want))
     if not due:
         _save(alerts, state)
         return 0
-    q = live.quotes(list({a["ticker"] for a, _ in due}) + ["SPY"])
+    q = _quotes(a["ticker"] for a, _ in due)
     spy = q.get("SPY", {})
     n = 0
     for a, want in due:
         x = q.get(a["ticker"])
-        if not x or x.get("price") is None or not a.get("price"):
+        if want == ["entry"]:
+            e = _open_entry(x, spy, pd.Timestamp(a["seen_at"]))
+            if e:
+                a["entry"] = e
             continue
-        ret = x["price"] / a["price"] - 1
-        mkt = (spy["price"] / a["spy"] - 1) if spy.get("price") and a.get("spy") else 0.0
+        e = entry(a)
+        if not x or x.get("price") is None or not e["price"] or not e["spy"] or not spy.get("price"):
+            continue                                   # without the market's move there is nothing to compare with
+        ret = x["price"] / e["price"] - 1
+        mkt = spy["price"] / e["spy"] - 1
         for k in want:
             if k == "close":
-                # the close mark needs a finished session after the alert
-                closed_after = x["state"] == "closed" and x.get("time") and pd.Timestamp(x["time"]) > pd.Timestamp(a["seen_at"])
+                # the close mark needs a finished session, with a trade in it since the entry
+                closed_after = x["state"] == "closed" and _session(x) and pd.Timestamp(x["time"]) >= pd.Timestamp(e["time"])
                 if not closed_after:
                     continue
                 a["done"] = True
@@ -220,23 +378,34 @@ def mark() -> int:
 
 
 def scorecard(alerts: list[dict] | None = None) -> dict:
-    alerts = alerts if alerts is not None else _alerts()
+    """Each rule's average over the alerts that were news when seen. `left_out` counts the stored ones that were not;
+    `no_entry` the ones that were, but are marked from a price older than the news; `no_market` the ones with a result
+    that was never compared with the market. Those count as alerts, not as results."""
+    stored = alerts if alerts is not None else _alerts()
+    out = [left_out(a) for a in stored]
+    alerts = [a for a, why in zip(stored, out) if why is None]
+    priced = [a for a in alerts if entry(a)]
     rows = []
     for rule in ("first_move", "tone", "model"):
         for k in ("m30", "m60", "close"):
-            xs = [a["rules"][rule] * a["marks"][k]["rel"] for a in alerts if rule in a["rules"] and k in a["marks"]]
+            xs = [a["rules"][rule] * a["marks"][k]["rel"] for a in priced if rule in a["rules"] and k in a["marks"] and not unadjusted(a, k)]
             if xs:
                 s = pd.Series(xs)
                 rows.append(dict(rule=rule, horizon=k, n=len(xs), mean_bp=float(s.mean() * 1e4), net_bp=float(s.mean() * 1e4 - COST_BP),
                                  win=float((s > 0).mean()), t=float(s.mean() / s.std() * len(s) ** 0.5) if len(s) > 2 and s.std() > 0 else None))
     lag = pd.Series([a["lag_s"] for a in alerts if a.get("lag_s") is not None])
-    return dict(rows=rows, alerts=len(alerts), median_lag_s=float(lag.median()) if len(lag) else None)
+    return dict(rows=rows, alerts=len(alerts), median_lag_s=float(lag.median()) if len(lag) else None,
+                since=min((a["seen_at"] for a in alerts), default=None),
+                left_out=dict(stale=out.count("stale"), mismatch=out.count("mismatch")), no_entry=sum(map(no_entry, alerts)),
+                no_market=sum(any(unadjusted(a, k) for k in a["marks"]) for a in priced))
 
 
 def publish() -> dict:
     alerts, state = _alerts(), _state()
     out = dict(generated_at=_now().isoformat(), started=state.get("started"), connected=dict(sofo=bool(os.environ.get("SOFO_WORLD_URL")), sec=True),
-               interval_s=int(os.environ.get("STOCKGPT_INTRADAY_SECONDS", "120")), scorecard=scorecard(alerts), alerts=alerts[-200:][::-1],
+               interval_s=int(os.environ.get("STOCKGPT_INTRADAY_SECONDS", "120")), scorecard=scorecard(alerts), max_age_min=MAX_AGE_MIN,
+               skipped=state.get("skipped", {"stale": 0, "mismatch": 0}),
+               alerts=[{**a, "entry": entry(a), "left_out": why_not_counted(a)} for a in alerts[-200:][::-1]],
                study=json.loads((ARTIFACT_DIR / "event_study.json").read_text()) if (ARTIFACT_DIR / "event_study.json").exists() else None)
     (ARTIFACT_DIR / "intraday.json").write_text(json.dumps(out, separators=(",", ":"), default=str))
     return out
