@@ -250,3 +250,37 @@ bought at the opening price. That price cannot be had after seeing the gap, so t
 costs needs about 330 sessions to show (t 2), and would still look like a loss after 60 about one time in five. It is
 dropped if it is clearly losing at any point from day 60 (t -2 or worse), or if it has not reached t 2 by day 330. Several years of minute prices would
 answer the question sooner.
+
+## 11. Both directions, and options that trade (Dec 16, 2026)
+
+Every idea on the desk was a buy, and four of the five option ideas were on stocks whose contracts hardly trade.
+
+**A fault behind the thin names.** From late November the tradable list was also filtered on recorded option data: one wide
+after-hours quote dropped a stock for the day (Microsoft, Alphabet, AMD, Coca-Cola), while a stock with no option data at
+all passed. The list fell from 600 to about 240 and the ideas moved to names like SUI and AHR, whose contracts had under
+75 held open and gaps of 20% to 120% between bid and ask, against the 3% cost in the test. The option filter is gone from the
+tradable list; contracts are checked one by one instead (`contracts.py`).
+
+**Where options really trade.** 162 chains looked up on Dec 16 during market hours (nine steadier names per size band). Share of three-month calls with 500 or more
+held open and a gap of 10% or less: 89% on the 50 most traded stocks, 44% on the next 50, 33% on the next 100, none from 201 to 300.
+Weekly expiries two to three weeks out mostly failed everywhere, so the swing rule now uses monthly ones. One-year contracts
+seldom change hands 20 times in a day. Ideas now come from the 50 most traded stocks only.
+
+**On those 50 stocks the bought-option rules no longer pass** (same gate, average per trade): swing calls +0.5%, three-month calls
++2.7%, one-year calls +7.5%, each failing on a half of the record or on the number of good years. Wider sets of stocks gave
+passes and failures in no clear pattern, with t values of about 1 or less. Shares of the same companies pass: +10.7%, 6 of 7 years.
+
+**Betting on falls.** Tested with puts and by selling shares short, on the 50, 100 and 150 most traded stocks: weakest model score,
+worst business numbers, worst six-month trend, and jumpy unprofitable companies; on all days, in falling markets, and after a 3%
+rally. 96 tests, none passed. Puts lost 4% to 21% a trade. Short shares came out near zero over two weeks and mostly lost over
+three months. On the index, 1999 to 2026: below the 50-day and 200-day averages, after 3% rallies, and with near-term fear above
+later-term (VIX above VIX3M); index shorts, puts and inverse funds over 1, 5, 10 and 21 sessions. None passed.
+
+**Buying index falls does pass.** After a 3% fall in 5 sessions, held 5 sessions, after costs, against buying on any day: QQQ +0.41%
+(any day +0.07%), SPY +0.52% (+0.04%), TQQQ +2.02% (+0.63%), UPRO +1.89% (+0.51%). It also held with the index below its
+200-day average. One trade in ten lost 12% to 14% or more in the 3x funds, and the worst lost 45% to 48% (March 2020): the
+stop did not help, because prices opened below it. Calls on QQQ and SPY after the same falls did not pass.
+
+Limits: the stock list is today's listed companies, which flatters buying and hurts shorting; option prices in the tests are
+worked out, not recorded; many rules were tried, so a narrow pass means little. The down rules stay on the desk, marked as not passed, so
+they can be watched.

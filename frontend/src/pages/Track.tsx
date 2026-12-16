@@ -126,7 +126,8 @@ function Detail({ s }: { s: StrategyView }) {
               {s.recent.map((x, i) => (
                 <tr key={i} className="border-b border-ink-700 last:border-0 [&>td]:px-4 [&>td]:py-2">
                   <td className="num text-[13px]">{dayLabel(x.date)}</td>
-                  <td><Link to={`/t/${x.ticker}`} className="text-[13px] font-semibold text-ink-100 hover:text-accent">{x.ticker}</Link></td>
+                  <td>{s.key === "index_up" || s.key === "index_down" ? <span className="text-[13px] font-semibold text-ink-100">{x.ticker}</span>
+                    : <Link to={`/t/${x.ticker}`} className="text-[13px] font-semibold text-ink-100 hover:text-accent">{x.ticker}</Link>}</td>
                   <td className="text-[13px]">{x.how}</td><td className="num text-right text-[13px]">{x.sessions}</td>
                   <td className={clsx("num text-right text-[13px] font-semibold", x.result > 0 ? "text-up" : "text-down")}>{signed(x.result, 0)}</td>
                 </tr>))}
@@ -173,6 +174,7 @@ export default function Track() {
           <li>Shares use recorded prices only, less {(a.stock_cost * 100).toFixed(1)}% for trading in and out.</li>
           <li>No history of option prices is on file. Past option prices are worked out with the standard option formula from the stock price, the days left, and a volatility of {a.iv_ratio} times the stock's own recent volatility. {a.iv_note} Each option trade is charged {(a.option_cost * 100).toFixed(0)}% of the price paid.</li>
           <li>Because of that, option results are estimates. Real fills on thinly traded contracts can be worse than shown.</li>
+          {a.contracts && <li>{a.contracts} Past trades could not be checked this way, because no history of contract volume is on file.</li>}
           <li>Past results do not promise future ones. A year like the rule's worst year can happen again.</li>
         </ul>
       </section>

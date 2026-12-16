@@ -7,7 +7,7 @@ import { ErrorBox, Loading, Tabs } from "../components/ui";
 import { useApi } from "../lib/api";
 import type { PlanIndex, StrategyKey } from "../lib/types";
 
-/** Every tradable stock against every time frame. A filled pill is one of today's orders; an outlined
+/** The most traded stocks against every time frame. A filled pill is one of today's orders; an outlined
  *  pill has a ticket that passed its test on stocks like it but is not among today's picks. */
 
 const WORD: Record<string, string> = { c: "Buy call", p: "Buy put", s: "Buy shares" };
@@ -49,7 +49,7 @@ export default function Ideas() {
       <div className="mb-5 flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="t-display">All ideas</h1>
-          <p className="t-body mt-1.5 max-w-[80ch] text-ink-400">Every stock that trades in size, and what each time frame says about it for {dayLabel(data.for_date)}. A filled label is one of today's orders. An outlined label has a tested ticket but is not one of today's picks.</p>
+          <p className="t-body mt-1.5 max-w-[80ch] text-ink-400">The most traded stocks, and what each time frame says about each for {dayLabel(data.for_date)}. A filled label is one of today's orders. An outlined label has a tested ticket but is not one of today's picks.</p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
           <label className="flex h-[30px] items-center gap-2 rounded-[6px] border border-ink-600 bg-ink-900 px-2.5">

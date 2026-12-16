@@ -1,5 +1,5 @@
 import clsx from "clsx";
-import { AlertTriangle, ArrowRight } from "lucide-react";
+import { AlertTriangle, ArrowRight, ArrowUpDown, TrendingDown, TrendingUp } from "lucide-react";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { RefreshButton } from "../components/Refresh";
@@ -11,22 +11,47 @@ import type { StrategyKey, StrategyView, Trades } from "../lib/types";
 /** The trade desk: pick a way of trading, read the orders. One row is one order: what to buy, the price
  *  to pay at most, the price to sell at, the price to get out at, and the last day to hold it. */
 
+const WAY = { up: "Gains when prices rise", down: "Gains when prices fall", both: "Trades both directions" } as const;
+const isFund = (s: StrategyView) => s.key === "index_up" || s.key === "index_down";
+
+function Way({ w }: { w: StrategyView["way"] }) {
+  const I = w === "down" ? TrendingDown : w === "both" ? ArrowUpDown : TrendingUp;
+  return <span className={clsx("inline-flex items-center gap-1.5 text-[12.5px] font-medium", w === "down" ? "text-down" : w === "both" ? "text-ink-200" : "text-up")}><I className="h-3.5 w-3.5" />{WAY[w ?? "up"]}</span>;
+}
+
+/** What the two directions come to today, in a sentence each. */
+function BothWays({ all }: { all: StrategyView[] }) {
+  const offered = (w: "up" | "down") => all.filter((s) => s.passes && s.way === w).reduce((n, s) => n + s.ideas.length, 0);
+  const up = offered("up"), down = offered("down");
+  const tried = all.filter((s) => s.way === "down" && !s.passes);
+  return (
+    <section className="card mb-4 grid grid-cols-1 gap-4 p-5 md:grid-cols-2">
+      <div><Way w="up" /><p className="mt-1.5 text-[13.5px] leading-snug text-ink-100">{up ? `${up} orders today from rules that passed their test.` : "No rule that passed its test has an order today."}</p></div>
+      <div><Way w="down" /><p className="mt-1.5 text-[13.5px] leading-snug text-ink-100">
+        {down ? `${down} orders today from rules that passed their test.` : "No order today. "}
+        {!down && tried.length > 0 && `${tried.map((s) => `${s.label} averaged ${signed(s.record.avg, 1)} a trade`).join("; ")}. Open a card to see what it would pick.`}
+      </p></div>
+    </section>
+  );
+}
+
 function StrategyCard({ s, on, pick }: { s: StrategyView; on: boolean; pick: () => void }) {
   const n = s.ideas.length;
   return (
     <button onClick={pick} aria-pressed={on}
-      className={clsx("card flex min-w-[178px] flex-1 flex-col p-4 text-left transition-colors", on ? "border-ink-100 ring-1 ring-ink-100" : "hover:border-ink-600")}>
+      className={clsx("card flex flex-col p-4 text-left transition-colors", on ? "border-ink-100 ring-1 ring-ink-100" : "hover:border-ink-600")}>
       <div className="flex items-baseline justify-between gap-2">
         <span className="font-[family-name:var(--font-display)] text-[16px] font-semibold tracking-tight text-ink-100">{s.label}</span>
         <span className="t-small whitespace-nowrap">{s.hold}</span>
       </div>
+      <div className="mt-2"><Way w={s.way} /></div>
       <div className="mt-2.5"><ConfPill c={s.confidence} record={s.record} /></div>
       <div className="mt-3 text-[13px] leading-snug text-ink-200">
         Made money in <span className="num font-semibold text-ink-100">{of100(s.record.win)}</span> past trades,{" "}
         <span className={clsx("num font-semibold", s.record.avg > 0 ? "text-up" : "text-down")}>{signed(s.record.avg, 1)}</span> a trade on average.
       </div>
       <div className="mt-auto pt-3 text-[12.5px] font-medium text-ink-100">
-        {s.passes ? (n ? `${n} trade${n > 1 ? "s" : ""} today` : s.condition && !s.condition.active ? "Waiting for a pullback" : "No trade today") : "No trades offered"}
+        {s.passes ? (n ? `${n} trade${n > 1 ? "s" : ""} today` : s.condition && !s.condition.active ? `Waiting for ${s.condition.waiting ?? "a pullback"}` : "No trade today") : s.watch.length ? `${s.watch.length} to watch, not offered` : "No trades offered"}
       </div>
     </button>
   );
@@ -98,12 +123,14 @@ export default function Desk() {
       <div className="mb-5 flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="t-display">Trade desk</h1>
-          <p className="t-body mt-1.5 text-ink-400">Orders for {dayLabel(data.for_date)}. Each line says what to buy, the most to pay, where to sell, where to get out, and the last day to hold.</p>
+          <p className="t-body mt-1.5 text-ink-400">Orders for {dayLabel(data.for_date)}. Ideas come from the {data.assumptions.top_n ?? 50} most traded stocks and the main index funds. Each line says what to buy, the most to pay, where to sell, where to get out, and the last day to hold.</p>
         </div>
         <RefreshButton onDone={() => window.location.reload()} />
       </div>
 
-      <div className="flex gap-3 overflow-x-auto pb-1">
+      <BothWays all={data.strategies} />
+
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
         {data.strategies.map((x) => <StrategyCard key={x.key} s={x} on={x.key === s.key} pick={() => setKey(x.key)} />)}
       </div>
 
@@ -118,7 +145,7 @@ export default function Desk() {
         </header>
         {s.passes && s.condition && (
           <div className={clsx("border-b border-ink-700 px-5 py-3 text-[13.5px] leading-snug text-ink-100", s.condition.active ? "bg-up/5" : "bg-ink-850")}>
-            <span className="font-semibold">{s.condition.active ? "Open today." : "Waiting for a pullback."}</span> {s.condition.text} The past 5 sessions: {signed(s.condition.now, 1)}.
+            <span className="font-semibold">{s.condition.active ? "Open today." : `Waiting for ${s.condition.waiting ?? "a pullback"}.`}</span> {s.condition.text} The past 5 sessions: {signed(s.condition.now, 1)}.
             {" "}That has been true on about {Math.round(s.condition.share_of_days * 100)} of every 100 days.
           </div>)}
         {!s.passes && (
@@ -129,14 +156,19 @@ export default function Desk() {
               {rows.length > 0 && " The rows below are what the rule would pick today, shown so you can see it, not as advice to place them."}
             </div>
           </div>)}
-        {rows.length ? <TicketTable rows={rows} quiet={!s.passes} onOpen={(t) => nav(`/t/${t.ticker}?plan=${s.key}`)} />
-          : <div className="px-5 py-10 text-center text-[14px] text-ink-400">{s.passes ? (s.condition && !s.condition.active ? "No trades until the market pulls back." : "The rule found nothing to buy today.") : "Nothing to show today."}</div>}
+        {rows.length ? <TicketTable rows={rows} quiet={!s.passes} onOpen={isFund(s) ? undefined : (t) => nav(`/t/${t.ticker}${s.key === "puts" ? "" : `?plan=${s.key}`}`)} />
+          : <div className="px-5 py-10 text-center text-[14px] text-ink-400">{s.passes ? (s.condition && !s.condition.active ? `No trades until there is ${s.condition.waiting ?? "a pullback"}.` : "The rule found nothing to buy today.") : s.condition && !s.condition.active ? `Nothing to show: the rule is waiting for ${s.condition.waiting ?? "a pullback"}.` : "Nothing to show today."}</div>}
         {rows.length > 0 && (
           <footer className="border-t border-ink-700 px-5 py-3 text-[12.5px] text-ink-400">
             {s.kind === "option"
-              ? "Option prices are estimates from last night's close; listed strikes differ by stock, so use the closest one. Open a row for the live quote. One contract covers 100 shares."
+              ? `${data.assumptions.contracts ?? ""} Prices are the middle of the bid and ask when last checked. One contract covers 100 shares.`
               : "Prices are from last night's close."}
           </footer>)}
+        {!!s.skipped?.length && (
+          <details className="border-t border-ink-700 px-5 py-3 text-[13px]">
+            <summary className="cursor-pointer font-medium text-ink-100">{s.skipped.length} left out because no contract trades enough</summary>
+            <ul className="mt-2 space-y-1.5">{s.skipped.map((x) => <li key={x.ticker + x.action} className="text-ink-200"><span className="font-semibold text-ink-100">{x.ticker}</span> {x.why}</li>)}</ul>
+          </details>)}
       </section>
 
       <div className="mt-5"><Evidence s={s} /></div>

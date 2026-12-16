@@ -12,11 +12,9 @@ ARTIFACT_DIR = Path(os.getenv("STOCKGPT_ARTIFACT_DIR", ROOT / "artifacts"))
 
 @dataclass
 class UniverseConfig:
-    """Liquidity gate: only trade names where options fills are realistic."""
+    """Liquidity gate: only names that trade in size."""
     min_price: float = 10.0
     min_avg_dollar_volume: float = 50e6        # 20d avg shares * price
-    min_avg_option_volume: int = 5_000          # contracts / day, 20d avg
-    max_option_spread_pct: float = 0.06         # ATM bid-ask as % of mid
     lookback_days: int = 20
     max_names: int = 600                        # cap on the liquid universe
 

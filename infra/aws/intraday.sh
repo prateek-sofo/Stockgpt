@@ -20,6 +20,8 @@ while true; do
     # every fourth cycle (about 8 minutes): mark the paper account, apply exits, and let the AI desk meet when due
     n=$(( (n + 1) % 4 ))
     if (( n == 0 && h >= 9 && h < 17 )); then /srv/stockgpt/venv/bin/python -m stockgpt.paper >/dev/null || true; fi
+    # once a day from 15:15: record the option chains the next session's tickets can need (about 3 minutes, so beside the loop)
+    if (( h == 15 )); then flock -n /tmp/stockgpt-chains.lock /srv/stockgpt/venv/bin/python -m stockgpt.contracts >/dev/null 2>&1 & fi
     sleep "$STOCKGPT_INTRADAY_SECONDS"
   else
     sleep 600

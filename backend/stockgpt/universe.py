@@ -1,5 +1,5 @@
-"""Liquid-universe filter: from 4-5k listed names down to the few hundred where options
-volume and tight spreads make day trading realistic. Evaluated per day with trailing data."""
+"""Liquid-universe filter: from 4-5k listed names down to the few hundred most traded by dollar volume.
+Evaluated per day with trailing data."""
 from __future__ import annotations
 
 import numpy as np
@@ -13,14 +13,9 @@ def liquid_mask(panel: pd.DataFrame, cfg=None) -> pd.Series:
     price_ok = panel["prev_close"] >= cfg.min_price
     adv_ok = (10 ** panel["log_adv20"].fillna(0)) >= cfg.min_avg_dollar_volume
     m = price_ok & adv_ok
-    # option filters only where option data was recorded: snapshots cover recent days only, and treating
-    # "unknown" as "no volume" emptied the universe on every day once the first snapshots arrived
-    if "log_opt_vol20" in panel:
-        v = panel["log_opt_vol20"]
-        m &= v.isna() | ((10 ** v - 1) >= cfg.min_avg_option_volume)
-    if "atm_spread" in panel:
-        sp = panel["atm_spread"]
-        m &= sp.isna() | (sp <= cfg.max_option_spread_pct)
+    # No option filter here. Recorded option data covers only some stocks on recent days; filtering on it dropped
+    # Microsoft or Coca-Cola on one wide after-hours quote while stocks with no option data at all passed. Whether a
+    # contract can be traded is checked contract by contract in contracts.py.
     # cap by dollar volume rank per day
     rank = panel["log_adv20"].where(m).groupby(level="date").rank(ascending=False)
     return (m & (rank <= cfg.max_names)).rename("liquid")

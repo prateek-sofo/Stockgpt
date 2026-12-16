@@ -16,8 +16,8 @@ def test_week_ahead_ranks_by_5day_model():
     assert "outcome" not in w["longs"][0]
 
 
-def test_liquid_mask_ignores_missing_option_data():
+def test_liquid_mask_ignores_option_data():
     from stockgpt.universe import liquid_mask
     idx = pd.MultiIndex.from_product([[pd.Timestamp("2026-11-30")], ["A", "B"]], names=["date", "ticker"])
     p = pd.DataFrame(dict(prev_close=50.0, log_adv20=9.0, log_opt_vol20=[np.nan, 1.0], atm_spread=[np.nan, 0.5]), index=idx)
-    assert liquid_mask(p).tolist() == [True, False]
+    assert liquid_mask(p).tolist() == [True, True]         # one wide quote does not make a heavily traded stock untradable

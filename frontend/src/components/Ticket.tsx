@@ -92,18 +92,28 @@ export function TopSignal({ t }: { t: Ticket }) {
   );
 }
 
+/** How much the exact contract trades, when it was looked up. */
+export function Traded({ t }: { t: Ticket }) {
+  if (t.volume == null || t.open_interest == null) return null;
+  return (
+    <div className="t-small mt-1 whitespace-nowrap" title="Contracts traded in the session, contracts held open, and the gap between the buying and selling price">
+      <span className="num">{t.volume.toLocaleString()}</span> traded · <span className="num">{t.open_interest.toLocaleString()}</span> open{t.spread_pct != null && <> · <span className="num">{(t.spread_pct * 100).toFixed(0)}%</span> gap</>}
+    </div>
+  );
+}
+
 /** The table of tickets: one order per row. */
-export function TicketTable({ rows, onOpen, quiet }: { rows: Ticket[]; onOpen: (t: Ticket) => void; quiet?: boolean }) {
+export function TicketTable({ rows, onOpen, quiet }: { rows: Ticket[]; onOpen?: (t: Ticket) => void; quiet?: boolean }) {
   return (
     <>
     <ul className="divide-y divide-ink-700 md:hidden">
       {rows.map((t) => (
         <li key={t.ticker + t.action}>
-          <button onClick={() => onOpen(t)} className="row-btn px-4 py-3.5">
+          <button onClick={() => onOpen?.(t)} disabled={!onOpen} className="row-btn px-4 py-3.5">
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0"><div className="text-[15px] font-semibold text-ink-100">{t.ticker}</div><div className="t-small truncate">{t.name}</div></div>
               <div className="shrink-0 text-right"><ActionPill action={t.action} quiet={quiet} />
-                <div className="t-small mt-1">{t.instrument === "shares" ? `Stock at ${money(t.stock_price)}` : t.contract.replace(`${t.ticker} `, "")}</div></div>
+                <div className="t-small mt-1">{t.instrument === "shares" ? `Stock at ${money(t.stock_price)}` : t.contract.replace(`${t.ticker} `, "")}</div><Traded t={t} /></div>
             </div>
             <div className="mt-3 grid grid-cols-3 gap-2">
               <div><div className="t-label">Buy at</div><div className="num mt-1 text-[15px] font-semibold text-ink-100">{money(t.buy_at)}</div></div>
@@ -124,7 +134,7 @@ export function TicketTable({ rows, onOpen, quiet }: { rows: Ticket[]; onOpen: (
         </thead>
         <tbody>
           {rows.map((t) => (
-            <tr key={t.ticker + t.action} onClick={() => onOpen(t)} className="cursor-pointer border-b border-ink-700 last:border-0 hover:bg-ink-800 [&>td]:px-4 [&>td]:py-3 [&>td]:align-top">
+            <tr key={t.ticker + t.action} onClick={() => onOpen?.(t)} className={clsx(onOpen && "cursor-pointer hover:bg-ink-800", "border-b border-ink-700 last:border-0 [&>td]:px-4 [&>td]:py-3 [&>td]:align-top")}>
               <td>
                 <div className="text-[14px] font-semibold text-ink-100">{t.ticker}</div>
                 <div className="t-small max-w-[180px] truncate">{t.name}</div>
@@ -132,7 +142,8 @@ export function TicketTable({ rows, onOpen, quiet }: { rows: Ticket[]; onOpen: (
               </td>
               <td>
                 <ActionPill action={t.action} quiet={quiet} />
-                <div className="t-small mt-1.5 whitespace-nowrap">{t.instrument === "shares" ? `Stock at ${money(t.stock_price)}` : t.contract.replace(`${t.ticker} `, "")}</div>
+                <div className="t-small mt-1.5 whitespace-nowrap">{t.instrument === "shares" ? `${t.sector === "Index fund" ? "Fund" : "Stock"} at ${money(t.stock_price)}` : t.contract.replace(`${t.ticker} `, "")}</div>
+                <Traded t={t} />
               </td>
               <td className="text-right">
                 <div className="num text-[14px] font-semibold text-ink-100">{money(t.buy_at)}</div>

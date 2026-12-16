@@ -133,7 +133,9 @@ def option_chain(sym: str, expiry: str | None = None, around: int = 8) -> dict |
             exps = list(t.options)
             if not exps:
                 return None
-            exp = expiry if expiry in exps else next((e for e in exps if expiry and e >= expiry), exps[0])
+            exp = exps[0] if not expiry else next((e for e in sorted(exps) if e >= expiry), None)
+            if exp is None:                                    # nothing that far out: never stand in this week's contract
+                return None
             ch = t.option_chain(exp)
         except Exception:
             return None

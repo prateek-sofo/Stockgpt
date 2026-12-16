@@ -70,15 +70,15 @@ export default function Income() {
         <section className="card p-5">
           <h2 className="t-head">What "safe" means in these numbers</h2>
           <ul className="mt-2 list-disc space-y-1.5 pl-5 text-[13px] leading-snug text-ink-200">
-            <li>The steadiest row is Shares: the worst trade in ten lost about a fifth, and its worst year was close to flat. It also needs the most money for the same income.</li>
-            <li>The option rows need less money because each trade can lose most of what is paid. In the worst year on record they lost money week after week.</li>
+            <li>No row is safe in the sense of a savings account. The last two columns show what one trade in ten lost and what the worst year did to the weekly average.</li>
+            {rows.some((r) => r.modelled) && <li>The option rows need less money because each trade can lose most of what is paid. In the worst year on record they lost money week after week.</li>}
             <li>Income does not arrive weekly. Most of the result comes from the trades that reach their sell price, weeks or months after they are bought.</li>
             <li>The <Link to="/fund" className="text-accent">live test</Link> shows what following the tickets does week by week from now on.</li>
           </ul>
         </section>
         <section className="card p-5">
           <h2 className="t-head">Weekly income trades that were tested and did not pass</h2>
-          <p className="t-small mt-0.5">On the same companies, 2019 to 2026, with estimated option prices (tested 15 Dec 2026).</p>
+          <p className="t-small mt-0.5">On steady, profitable companies, 2019 to 2026, with estimated option prices (tested 15 Dec 2026).</p>
           <ul className="mt-2 list-disc space-y-1.5 pl-5 text-[13px] leading-snug text-ink-200">
             <li>Selling a put spread each week (sell 3% below the price, buy 8% below): won 61 of 100 weeks but averaged −2.8% of the money at risk, and lost in 8 of 8 years.</li>
             <li>Selling a cash-backed put 3% below the price each week: won 69 of 100 weeks, averaged −0.1%.</li>

@@ -272,7 +272,7 @@ export interface StockPage { ticker: string; verdict: { label: string; tone: Ton
   about: string | null; street_as_of: string | null; street_source: string | null }
 
 // ---- trade tickets (stockgpt.trades) ----
-export type StrategyKey = "day" | "swing" | "position" | "leaps" | "shares";
+export type StrategyKey = "index_up" | "index_down" | "day" | "swing" | "puts" | "position" | "leaps" | "shares";
 export type Confidence = "high" | "medium" | "failed";
 export interface TradeRecord { n: number; avg: number; win: number; median: number; p10: number; p90: number; target_hit: number; stop_hit: number;
   held: number; years: number; up_years: number }
@@ -283,12 +283,13 @@ export interface TradeTicket { strategy: StrategyKey; ticker: string; name: stri
   buy_on: string; exit_by: string; action: "Buy call" | "Buy put" | "Buy shares"; instrument: "call" | "put" | "shares"; contract: string;
   strike?: number; expiry?: string; unit: "contract" | "share"; per: number; buy_at: number; sell_at: number; stop_at: number;
   target_pct: number; stop_pct: number; reward_to_risk: number; stock_target: number | null; stock_stop: number | null; breakeven?: number;
-  implied_vol?: number; sessions_left?: number; risk: number; reward: number; max_loss: number; source: string;
+  implied_vol?: number; volume?: number; open_interest?: number; spread_pct?: number | null; checked_at?: string; sessions_left?: number; risk: number; reward: number; max_loss: number; source: string;
   confidence: Confidence; record: TradeRecord; signals?: Signal[] }
 export interface Signal { kind: "insider" | "analyst" | "holder" | "news" | "earnings"; tone: "good" | "bad" | "watch"; text: string; date: string | null; strong: boolean }
 export interface StrategyView { key: StrategyKey; label: string; hold: string; days: number; kind: "option" | "shares"; what: string; modelled: boolean;
   rule: { target: number; stop: number; unit: string }; passes: boolean; confidence: Confidence; why_not: string | null;
-  condition: { active: boolean; threshold: number; now: number | null; days: number; share_of_days: number; text: string } | null;
+  condition: { active: boolean; threshold: number; now: number | null; days: number; share_of_days: number; text: string; waiting?: string } | null;
+  way?: "up" | "down" | "both"; skipped?: { ticker: string; name: string; action: string; why: string }[];
   flow: { per_week: number; avg_open: number; max_open: number } | null;
   record: TradeTally; no_stop: TradeRecord; no_exit: TradeRecord; sides: { calls: TradeRecord; puts: TradeRecord } | null;
   groups: (TradeRecord & { group: number; name: string; passes: boolean; worst_year: number | null; worst_year_avg: number | null })[];
@@ -297,7 +298,7 @@ export interface StrategyView { key: StrategyKey; label: string; hold: string; d
   since: string | null; through: string | null; ideas: TradeTicket[]; watch: TradeTicket[];
   recent: { date: string; ticker: string; result: number; how: string; sessions: number }[] }
 export interface Trades { for_date: string; made_at: string; market: { state?: string; line?: string };
-  assumptions: { iv_ratio: number; iv_note: string; option_cost: number; stock_cost: number; rate: number; requirement: string };
+  assumptions: { iv_ratio: number; iv_note: string; option_cost: number; stock_cost: number; rate: number; requirement: string; contracts?: string; top_n?: number };
   strategies: StrategyView[]; income?: IncomeRow[] }
 export interface IncomeRow { key: StrategyKey; label: string; hold: string; kind: string; confidence: Confidence; modelled: boolean; stake_per_dollar: number;
   capital_avg_per_dollar: number; capital_max_per_dollar: number; trades_per_week: number; avg_open: number; max_open: number; win: number; avg: number; p10: number;

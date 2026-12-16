@@ -620,8 +620,8 @@ def build(panel: pd.DataFrame, preds: pd.DataFrame, tables: dict, log=print) -> 
     for k, v in shards.items():
         (vdir / f"{k}.json").write_text(json.dumps(v, separators=(",", ":")))
     try:                                                   # the same evidence, as trade tickets for each way of trading
-        from . import trades
-        made = trades.build(ev, tables, mkt, rule_all, log=log)
+        from . import contracts, funds, trades
+        made = trades.build(ev, tables, mkt, log=log, check=contracts.Checker(), funds=funds.load())
         try:                                               # the forward test follows the new tickets
             from . import paper
             acct = paper.step(made)
