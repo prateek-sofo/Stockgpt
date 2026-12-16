@@ -73,6 +73,9 @@ $PY -m stockgpt.sources.street --picks || echo "analyst and insider data not ref
 # the record and the learning loop: freeze pre-open picks, grade closed sessions, explain the misses
 $PY -m stockgpt.journal settle || echo "WARNING: finished days were not graded"
 $PY -m stockgpt.journal issue || true
+# the opening-gap day trade, on paper: grade finished days, then store the next session's inputs before it opens
+$PY -m stockgpt.gaptrade settle || echo "WARNING: the gap trade was not graded; the next run tries again"
+$PY -m stockgpt.gaptrade freeze || echo "WARNING: the gap trade has no inputs for the next session"
 $PY -m stockgpt.learn daily || echo "learning: daily grading failed"
 if [[ $MODE == full ]]; then $PY -m stockgpt.learn weekly || echo "learning: weekly self-test failed"; fi
 aws s3 sync --only-show-errors "$STOCKGPT_ARTIFACT_DIR/learn" "s3://$STOCKGPT_BUCKET/learn"

@@ -235,6 +235,12 @@ def journal_day(day: str):
     return _load(f"journal/{day}.json")
 
 
+@app.get("/api/gaptrade")
+def gap_trade():
+    """The opening-gap day trade, on paper only (stockgpt.gaptrade)."""
+    return _load("gaptrade.json")
+
+
 @app.get("/api/learn")
 def learn_report():
     """The learning loop: graded picks, causes of misses, signal decay, corrections tested (stockgpt.learn)."""

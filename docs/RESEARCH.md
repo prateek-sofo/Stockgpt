@@ -231,3 +231,22 @@ is 20%, against the usual bar of 95%. Buying the top 25 alone about breaks even 
 the average stock over a week, against 48.9% of all stocks. A three-month version was tested and not adopted
 (0.9, t 0.5 on 2020 to 2023). The stock list is today's, so failed companies are missing. Results with 5 bp a
 side or more, or with the cost of borrowing shares to short, would be lower.
+
+## 10. Why the day trade loses, and a paper test of one fix (Dec 16, 2026)
+
+**The edge is smaller than its cost, and it is gone minutes after the open.** The one-day score, 25 stocks a side,
+open to close, against the market: 0.064% a trade before costs in 2012 to 2019, 0.100% in 2020 to 2023, 0.037% in
+2024 to 2026. The backtest charges 0.06%. On the 59 sessions to Dec 14, 2026 (5-minute prices) the same trades made
+0.057% bought at the open, 0.017% at 9:35 and nothing from 9:45. Fewer names, only jumpy or only large stocks, only
+wild weeks, and holding overnight instead did not clear costs in all three periods.
+
+**One thing did better: adding a bet against the opening gap.** Rank of the score minus rank of the gap (net of the
+market, in units of the stock's normal move), 10 a side: 0.164%, 0.143% and 0.118% before costs in the three periods,
+bought at the opening price. That price cannot be had after seeing the gap, so the number is too good. On the last
+58 sessions, buying at 9:35 kept about half of it: 0.12% against 0.23%, or 0.02% after a 0.10% cost (t 0.2).
+
+**The test** (`gaptrade.py`, paper only). Rules fixed before the first day: 10 a side, in at 9:35, out at the close,
+0.10% round trip. Scores are stored before the open. Daily results vary by about 0.9%, so a true edge of 0.10% after
+costs needs about 330 sessions to show (t 2), and would still look like a loss after 60 about one time in five. It is
+dropped if it is clearly losing at any point from day 60 (t -2 or worse), or if it has not reached t 2 by day 330. Several years of minute prices would
+answer the question sooner.

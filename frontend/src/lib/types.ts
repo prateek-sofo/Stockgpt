@@ -204,6 +204,14 @@ export interface JournalIndex { days: { date: string; issued_at: string; status:
   tally: { days: number; ideas: number; right: number; hit_rate: number | null; pnl: number; total_return: number; since: string | null };
   curve: { date: string; equity: number; hit_rate: number | null }[]; generated_at: string }
 
+export interface GapArm { label: string; days: number; trades: number; right: number; gross: number | null; net: number | null; from_open: number | null; t: number | null; up_days: number; pnl: number }
+export interface GapTrade { ticker: string; action: "BUY" | "SHORT"; gap: number; entry: number; exit: number; gross: number; net: number; right: boolean }
+export interface GapResult { n: number; right: number; gross: number; net: number; pnl: number; trades: GapTrade[] }
+export interface GapTest { version: string; rules: { side: number; entry: string; cost: number; position: number }; early: number; enough: number;
+  state: "early" | "open" | "passed" | "failed"; verdict: string; arms: Record<"gap" | "score", GapArm>; waiting: string[];
+  days: { date: string; market: number; frozen_at: string; arms: Record<"gap" | "score", GapResult> }[];
+  replay: { start: string; end: string; arms: Record<"gap" | "score", GapArm> } | null; generated_at: string }
+
 export interface Alert { id: string; ticker: string; name: string; headline: string; why: string; tone: Tone; source: string; url: string;
   published_at: string; seen_at: string; lag_s: number; state: string; price: number; chg_day: number | null; chg_open: number | null;
   rules: Partial<Record<"first_move" | "tone" | "model", 1 | -1>>; marks: Partial<Record<"m30" | "m60" | "close", { time: string; price: number; ret: number; rel: number }>>;
