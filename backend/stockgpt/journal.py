@@ -103,8 +103,8 @@ def settle(day: str, prices: pd.DataFrame) -> dict | None:
     if not entry or entry.get("status") == "settled":
         return entry
     px = prices[prices["date"] == pd.Timestamp(day)].dropna(subset=["open", "close"]).set_index("ticker")
-    if not len(px):
-        return entry                                   # the session's prices are not in yet
+    if sum(i["ticker"] in px.index for i in entry["ideas"]) < 0.8 * len(entry["ideas"]) or not len(px):
+        return entry                                   # the session's prices are not (all) in yet: a later run grades it
     move = px["close"] / px["open"] - 1
     uni = [t for t in entry.get("universe", []) if t in move.index]
     market = float(move.reindex(uni).mean()) if uni else float(move.median())
@@ -147,7 +147,7 @@ def settle(day: str, prices: pd.DataFrame) -> dict | None:
 
 
 def settle_all() -> list[str]:
-    src = DATA_DIR / "prices_all.parquet"
+    src = DATA_DIR / "prices.parquet"                  # the file the picks were made from, refreshed before every scan
     if not src.exists():
         return []
     prices = pd.read_parquet(src, columns=["date", "ticker", "open", "close"])
